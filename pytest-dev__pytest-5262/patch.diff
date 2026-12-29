@@ -1,0 +1,29 @@
+diff --git a/src/_pytest/capture.py b/src/_pytest/capture.py
+index 25eab7fd..dbd151cc 100644
+--- a/src/_pytest/capture.py
++++ b/src/_pytest/capture.py
+@@ -442,6 +442,24 @@ class EncodedFile(object):
+         data = "".join(linelist)
+         self.write(data)
+ 
++    @property
++    def mode(self):
++        """Return the wrapped stream's mode, but as a *text* mode.
++
++        The underlying buffer is opened in binary mode (see
++        :func:`safe_text_dupfile`), but :class:`EncodedFile` presents a text
++        interface (``write`` only accepts ``str`` on Python 3).
++
++        Some third-party libraries look for ``"b"`` in ``.mode`` to decide
++        whether to write ``bytes`` or ``str`` (for example, ``youtube-dl``).
++        Advertising a binary mode would cause them to pass ``bytes`` to
++        :meth:`write`, which would then fail with a ``TypeError``.
++        """
++
++        mode = getattr(self.buffer, "mode", "")
++        # File modes are strings; if we ever get something else, just return it.
++        return mode.replace("b", "") if isinstance(mode, str) else mode
++
+     @property
+     def name(self):
+         """Ensure that file.name is a string."""

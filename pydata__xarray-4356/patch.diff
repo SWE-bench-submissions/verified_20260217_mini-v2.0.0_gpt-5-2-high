@@ -1,0 +1,58 @@
+diff --git a/xarray/core/nanops.py b/xarray/core/nanops.py
+index 41c8d258..ff94c840 100644
+--- a/xarray/core/nanops.py
++++ b/xarray/core/nanops.py
+@@ -26,22 +26,37 @@ def _maybe_null_out(result, axis, mask, min_count=1):
+     """
+     xarray version of pandas.core.nanops._maybe_null_out
+     """
+-    if hasattr(axis, "__len__"):  # if tuple or list
+-        raise ValueError(
+-            "min_count is not available for reduction with more than one dimensions."
+-        )
+-
+-    if axis is not None and getattr(result, "ndim", False):
+-        null_mask = (mask.shape[axis] - mask.sum(axis) - min_count) < 0
+-        if null_mask.any():
+-            dtype, fill_value = dtypes.maybe_promote(result.dtype)
+-            result = result.astype(dtype)
+-            result[null_mask] = fill_value
+-
+-    elif getattr(result, "dtype", None) not in dtypes.NAT_TYPES:
+-        null_mask = mask.size - mask.sum()
+-        if null_mask < min_count:
+-            result = np.nan
++    if getattr(result, "ndim", False):
++        if axis is not None:
++            # When reducing along multiple axes, the minimum required number of
++            # non-NA elements applies to the flattened set of elements across all
++            # reduced dimensions.
++            #
++            # `mask.shape[axis]` only works for scalar axes; for tuples/lists it
++            # raises. Use the product of lengths along all reduced axes instead.
++            if isinstance(axis, list):
++                axis = tuple(axis)
++            reduced_count = np.prod(np.take(mask.shape, axis))
++            null_mask = (reduced_count - mask.sum(axis=axis) - min_count) < 0
++            if null_mask.any():
++                dtype, fill_value = dtypes.maybe_promote(result.dtype)
++                result = result.astype(dtype)
++                result[null_mask] = fill_value
++        else:
++            valid_count = mask.size - mask.sum()
++            if valid_count < min_count:
++                dtype, fill_value = dtypes.maybe_promote(result.dtype)
++                result = result.astype(dtype)
++                result[...] = fill_value
++
++    else:
++        valid_count = mask.size - mask.sum()
++        if valid_count < min_count:
++            # Use an appropriate scalar missing value for this dtype
++            # (e.g. NaN for floats/ints, NaT for datetimelike).
++            dtype = getattr(result, "dtype", None) or np.dtype(float)
++            _, fill_value = dtypes.maybe_promote(np.dtype(dtype))
++            result = fill_value
+ 
+     return result
+ 

@@ -1,0 +1,17 @@
+diff --git a/django/template/defaultfilters.py b/django/template/defaultfilters.py
+index 23c3a08c67..4d237f1e5b 100644
+--- a/django/template/defaultfilters.py
++++ b/django/template/defaultfilters.py
+@@ -183,7 +183,11 @@ def floatformat(text, arg=-1):
+     tupl = d.as_tuple()
+     units = len(tupl[1])
+     units += -tupl[2] if m else tupl[2]
+-    prec = abs(p) + units + 1
++    # When the value is 0 (e.g. "0.00" or Decimal("0E-10")), Decimal may
++    # normalize the digits to a single 0 while keeping a negative exponent.
++    # That can make ``units`` negative and result in an invalid precision of 0
++    # or less when creating the Context.
++    prec = max(1, abs(p) + units + 1)
+ 
+     # Avoid conversion to scientific notation by accessing `sign`, `digits`,
+     # and `exponent` from Decimal.as_tuple() directly.

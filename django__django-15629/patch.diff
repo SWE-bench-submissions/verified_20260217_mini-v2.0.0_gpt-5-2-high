@@ -1,0 +1,39 @@
+diff --git a/django/db/models/fields/related.py b/django/db/models/fields/related.py
+index fad5560486..f209e0c1fb 100644
+--- a/django/db/models/fields/related.py
++++ b/django/db/models/fields/related.py
+@@ -1180,7 +1180,33 @@ class ForeignKey(ForeignObject):
+         return self.target_field.rel_db_type(connection=connection)
+ 
+     def db_parameters(self, connection):
+-        return {"type": self.db_type(connection), "check": self.db_check(connection)}
++        # Related fields (e.g. ForeignKey) are represented by a column whose
++        # database type and constraints are derived from the remote field.
++        #
++        # If the remote field specifies a database collation (e.g.
++        # CharField(db_collation=...)) propagate it to the referencing column.
++        # This is required on some backends (e.g. MySQL) where foreign key
++        # constraints require both columns to use the same collation.
++        target_field = self.target_field
++        seen_target_fields = set()
++        while isinstance(target_field, RelatedField):
++            # Field defines __eq__ without __hash__ so can't store it directly
++            # in a set; track identities to avoid potential cycles.
++            target_id = id(target_field)
++            if target_id in seen_target_fields:
++                break
++            seen_target_fields.add(target_id)
++            target_field = target_field.target_field
++
++        collation = None
++        if not isinstance(target_field, RelatedField):
++            collation = target_field.db_parameters(connection).get("collation")
++
++        return {
++            "type": self.db_type(connection),
++            "check": self.db_check(connection),
++            "collation": collation,
++        }
+ 
+     def convert_empty_strings(self, value, expression, connection):
+         if (not value) and isinstance(value, str):

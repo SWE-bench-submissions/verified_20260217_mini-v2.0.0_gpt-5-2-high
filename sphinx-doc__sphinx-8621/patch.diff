@@ -1,0 +1,148 @@
+diff --git a/sphinx/builders/html/transforms.py b/sphinx/builders/html/transforms.py
+index c91da57e9..bde072ea1 100644
+--- a/sphinx/builders/html/transforms.py
++++ b/sphinx/builders/html/transforms.py
+@@ -8,8 +8,7 @@
+     :license: BSD, see LICENSE for details.
+ """
+ 
+-import re
+-from typing import Any, Dict
++from typing import Any, Dict, List, Tuple
+ 
+ from docutils import nodes
+ 
+@@ -34,29 +33,119 @@ class KeyboardTransform(SphinxPostTransform):
+             -
+             <literal class="kbd">
+                 x
++
++    The original implementation split keystrokes using a simplistic regexp,
++    treating all occurrences of ``-``, ``+`` and ``^`` as separators.  This
++    caused these characters to be misinterpreted when they are meant to denote
++    literal keystrokes.
+     """
++
+     default_priority = 400
+     builders = ('html',)
+-    pattern = re.compile(r'(-|\+|\^|\s+)')
++
++    _sep_chars = set('-+^')
++
++    def _split_keys(self, text: str) -> List[Tuple[str, str]]:
++        """Split *text* into keys and separators.
++
++        Returns a list of tuples: ("key"|"sep", value).
++
++        The parser is designed to:
++
++        * keep single keys like ``-`` or ``+`` as a single element
++        * avoid creating empty key nodes
++        * preserve historical behaviour for typical sequences like
++          ``Control-x``, ``Ctrl+C`` and ``Control-x Control-f``
++        """
++
++        def emit(parts: List[Tuple[str, str]], kind: str, value: str) -> None:
++            if not value:
++                return
++            if parts and parts[-1][0] == kind:
++                parts[-1] = (kind, parts[-1][1] + value)
++            else:
++                parts.append((kind, value))
++
++        parts: List[Tuple[str, str]] = []
++        i = 0
++        n = len(text)
++        while i < n:
++            ch = text[i]
++
++            if ch.isspace():
++                j = i + 1
++                while j < n and text[j].isspace():
++                    j += 1
++                emit(parts, 'sep', text[i:j])
++                i = j
++                continue
++
++            if ch in self._sep_chars:
++                prev_ch = text[i - 1] if i > 0 else ''
++                next_ch = text[i + 1] if i + 1 < n else ''
++
++                in_key_position = not parts or parts[-1][0] == 'sep'
++
++                if in_key_position:
++                    # In key position, a separator character can either be a
++                    # literal key ("Shift-+") or an explicit separator ("Ctrl + C").
++                    #
++                    # Heuristic: treat it as a literal key only when it is
++                    # clearly delimited (at the start/end of the string or
++                    # adjacent to another separator character), or when it
++                    # follows a separator character and is followed by
++                    # whitespace (e.g. "Shift-+ A").
++                    at_start = i == 0
++                    at_end = i == n - 1
++                    next_is_sepchar = next_ch in self._sep_chars
++                    next_is_ws = next_ch.isspace()
++
++                    if at_start or at_end or next_is_sepchar or (next_is_ws and prev_ch in self._sep_chars):
++                        emit(parts, 'key', ch)
++                    else:
++                        # Treat it as a separator and keep looking for a key.
++                        emit(parts, 'sep', ch)
++                else:
++                    # After a key, these characters are separators.
++                    emit(parts, 'sep', ch)
++
++                i += 1
++                continue
++
++            # Normal key name: consume until whitespace or a separator char.
++            j = i + 1
++            while j < n and (not text[j].isspace()) and (text[j] not in self._sep_chars):
++                j += 1
++            emit(parts, 'key', text[i:j])
++            i = j
++
++        # If we ended up with no keys (e.g. the text is only separators),
++        # return it as a single key to keep output stable.
++        if text and not any(kind == 'key' for kind, _ in parts):
++            return [('key', text)]
++
++        return parts
+ 
+     def run(self, **kwargs: Any) -> None:
+         matcher = NodeMatcher(nodes.literal, classes=["kbd"])
+         for node in self.document.traverse(matcher):  # type: nodes.literal
+-            parts = self.pattern.split(node[-1].astext())
+-            if len(parts) == 1:
++            parts = self._split_keys(node.astext())
++            if not parts:
++                continue
++
++            # Keep single-key cases as a single <kbd> element.
++            num_keys = sum(1 for kind, _ in parts if kind == 'key')
++            if num_keys <= 1:
+                 continue
+ 
+-            node.pop()
+-            while parts:
+-                key = parts.pop(0)
+-                node += nodes.literal('', key, classes=["kbd"])
+-
+-                try:
+-                    # key separator (ex. -, +, ^)
+-                    sep = parts.pop(0)
+-                    node += nodes.Text(sep)
+-                except IndexError:
+-                    pass
++            # Replace children. Use nested literal nodes for keys and Text nodes
++            # for separators.
++            node[:] = []
++            for kind, value in parts:
++                if kind == 'key':
++                    node += nodes.literal('', value, classes=["kbd"])
++                else:
++                    node += nodes.Text(value)
+ 
+ 
+ def setup(app: Sphinx) -> Dict[str, Any]:

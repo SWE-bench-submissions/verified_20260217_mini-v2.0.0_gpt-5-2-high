@@ -1,0 +1,56 @@
+diff --git a/xarray/core/dataarray.py b/xarray/core/dataarray.py
+index b0df8749..d8a6035a 100644
+--- a/xarray/core/dataarray.py
++++ b/xarray/core/dataarray.py
+@@ -1961,7 +1961,50 @@ class DataArray(AbstractArray, DataWithCoords):
+         # pull variables out of datarray
+         data_dict = {}
+         for k in variables:
+-            data_dict[k] = self.sel({variable_dim: k}).squeeze(drop=True)
++            var = self.sel({variable_dim: k})
++
++            # If `dim` is still present after selecting the variable level, we
++            # need to unstack it to restore the original dimensions.
++            if dim in var.dims:
++                stacked_index = var.indexes.get(dim)
++                if isinstance(stacked_index, pd.MultiIndex):
++                    # Some variables may not have all the stacked dimensions.
++                    # In those cases, pandas encodes the missing level values
++                    # with -1 in the MultiIndex codes and drops them from
++                    # ``.levels``. Unstacking such an index would incorrectly
++                    # create empty (length 0) dimensions. Replace missing
++                    # values with a non-missing sentinel so we can unstack into
++                    # singleton dimensions and later drop them with
++                    # ``squeeze(drop=True)``.
++                    if any((code == -1).any() for code in stacked_index.codes):
++                        level_arrays = []
++                        for name in stacked_index.names:
++                            values = np.asarray(
++                                stacked_index.get_level_values(name), dtype=object
++                            ).copy()
++                            missing = pd.isnull(values)
++                            if missing.any():
++                                values[missing] = ReprObject(f"<missing {name}>")
++                            level_arrays.append(values)
++
++                        stacked_index = pd.MultiIndex.from_arrays(
++                            level_arrays, names=stacked_index.names
++                        )
++                        var = var.assign_coords({dim: stacked_index})
++
++                    var = var.unstack(dim)
++
++            var = var.squeeze(drop=True)
++
++            # Selecting a single label from the stacked dimension can leave a
++            # scalar coordinate with the same name as `dim` (e.g. when stacking
++            # only over the variable level). This coordinate differs across the
++            # variables and would raise a MergeError when constructing the
++            # output Dataset.
++            if dim in var.coords and dim not in var.dims:
++                var = var.reset_coords(dim, drop=True)
++
++            data_dict[k] = var
+ 
+         # unstacked dataset
+         return Dataset(data_dict)

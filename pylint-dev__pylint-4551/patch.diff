@@ -1,0 +1,166 @@
+diff --git a/pylint/pyreverse/inspector.py b/pylint/pyreverse/inspector.py
+index 8fa12202..aa5a0c5f 100644
+--- a/pylint/pyreverse/inspector.py
++++ b/pylint/pyreverse/inspector.py
+@@ -189,6 +189,98 @@ class Linker(IdGeneratorMixIn, utils.LocalsVisitor):
+     link_class = visit_classdef
+     link_function = visit_functiondef
+ 
++    @staticmethod
++    def _is_none_inferred(inferred):
++        """Return True if all inferred values are essentially None.
++
++        This helps when an assignment is written as ``x: T = None`` or when a
++        value comes from a parameter with a default of None.
++        """
++        non_uninferable = [value for value in inferred if value is not astroid.Uninferable]
++        if not non_uninferable:
++            return True
++        for value in non_uninferable:
++            # ``Const(None)`` proxies to ``NoneType``.
++            if isinstance(value, astroid.Const) and value.value is None:
++                continue
++            if isinstance(value, astroid.Instance):
++                proxied = getattr(value, "_proxied", None)
++                if isinstance(proxied, astroid.ClassDef) and proxied.name == "NoneType":
++                    continue
++            return False
++        return True
++
++    @classmethod
++    def _infer_annotation_types(cls, annotation, context):
++        """Infer the types represented by an annotation expression node."""
++        if annotation is None:
++            return set()
++
++        # With ``from __future__ import annotations`` or with forward references
++        # the annotation can be a string.
++        if isinstance(annotation, astroid.Const) and isinstance(annotation.value, str):
++            try:
++                _scope, assignments = context.lookup(annotation.value)
++            except Exception:  # pylint: disable=broad-except
++                assignments = []
++            inferred = set()
++            for assigned in assignments:
++                try:
++                    inferred |= set(assigned.infer())
++                except astroid.InferenceError:
++                    continue
++            return inferred
++
++        try:
++            return set(annotation.infer())
++        except astroid.InferenceError:
++            return set()
++
++    @staticmethod
++    def _get_statement_annotation(statement):
++        """Return an annotation expression attached to an assignment statement."""
++        return getattr(statement, "annotation", None) or getattr(
++            statement, "type_annotation", None
++        )
++
++    @classmethod
++    def _get_function_argument_annotations(cls, function):
++        """Return a mapping from argument name to annotation expression node."""
++        args = function.args
++        annotations = {}
++
++        # Positional-only arguments (Python 3.8+).
++        posonly = getattr(args, "posonlyargs", ())
++        posonly_ann = getattr(args, "posonlyargs_annotations", ())
++        for arg, ann in zip(posonly, posonly_ann):
++            if ann is not None:
++                annotations[arg.name] = ann
++
++        # Regular positional-or-keyword arguments.
++        for arg, ann in zip(getattr(args, "args", ()), getattr(args, "annotations", ())):
++            if ann is not None:
++                annotations[arg.name] = ann
++
++        # Keyword-only arguments.
++        for arg, ann in zip(
++            getattr(args, "kwonlyargs", ()), getattr(args, "kwonlyargs_annotations", ())
++        ):
++            if ann is not None:
++                annotations[arg.name] = ann
++
++        # *args and **kwargs.
++        vararg = getattr(args, "vararg", None)
++        if vararg and getattr(args, "varargannotation", None) is not None:
++            vararg_name = vararg if isinstance(vararg, str) else vararg.name
++            annotations[vararg_name] = args.varargannotation
++
++        kwarg = getattr(args, "kwarg", None)
++        if kwarg and getattr(args, "kwargannotation", None) is not None:
++            kwarg_name = kwarg if isinstance(kwarg, str) else kwarg.name
++            annotations[kwarg_name] = args.kwargannotation
++
++        return annotations
++
+     def visit_assignname(self, node):
+         """visit an astroid.AssignName node
+ 
+@@ -218,19 +310,57 @@ class Linker(IdGeneratorMixIn, utils.LocalsVisitor):
+                     self.visit_module(frame)
+ 
+             current = frame.locals_type[node.name]
+-            values = set(node.infer())
++            try:
++                values = set(node.infer())
++            except astroid.InferenceError:
++                values = set()
++
++            stmt = node.statement()
++            ann = self._get_statement_annotation(stmt)
++            ann_values = self._infer_annotation_types(ann, frame)
++
++            if ann_values and self._is_none_inferred(values):
++                values = ann_values
++            else:
++                values |= ann_values
++
+             frame.locals_type[node.name] = list(set(current) | values)
+         except astroid.InferenceError:
+             pass
+ 
+-    @staticmethod
+-    def handle_assignattr_type(node, parent):
+-        """handle an astroid.assignattr node
++    @classmethod
++    def handle_assignattr_type(cls, node, parent):
++        """handle an astroid.AssignAttr node
+ 
+         handle instance_attrs_type
+         """
+         try:
+-            values = set(node.infer())
++            try:
++                values = set(node.infer())
++            except astroid.InferenceError:
++                values = set()
++
++            inferred_from_annotations = set()
++            stmt = node.statement()
++            inferred_from_annotations |= cls._infer_annotation_types(
++                cls._get_statement_annotation(stmt), node.frame()
++            )
++
++            # ``self.x = param`` where ``param`` is annotated.
++            assigned = getattr(stmt, "value", None)
++            if isinstance(assigned, astroid.Name):
++                frame = node.frame()
++                if isinstance(frame, astroid.FunctionDef):
++                    ann_map = cls._get_function_argument_annotations(frame)
++                    inferred_from_annotations |= cls._infer_annotation_types(
++                        ann_map.get(assigned.name), frame
++                    )
++
++            if inferred_from_annotations and cls._is_none_inferred(values):
++                values = inferred_from_annotations
++            else:
++                values |= inferred_from_annotations
++
+             current = set(parent.instance_attrs_type[node.attrname])
+             parent.instance_attrs_type[node.attrname] = list(current | values)
+         except astroid.InferenceError:

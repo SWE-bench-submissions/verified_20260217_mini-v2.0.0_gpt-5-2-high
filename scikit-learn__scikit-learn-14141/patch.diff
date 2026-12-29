@@ -1,0 +1,37 @@
+diff --git a/sklearn/utils/_show_versions.py b/sklearn/utils/_show_versions.py
+index e5d3141bf..a3585a3a7 100644
+--- a/sklearn/utils/_show_versions.py
++++ b/sklearn/utils/_show_versions.py
+@@ -43,6 +43,7 @@ def _get_deps_info():
+         "pip",
+         "setuptools",
+         "sklearn",
++        "joblib",
+         "numpy",
+         "scipy",
+         "Cython",
+@@ -57,10 +58,21 @@ def _get_deps_info():
+ 
+     for modname in deps:
+         try:
+-            if modname in sys.modules:
+-                mod = sys.modules[modname]
++            if modname == "joblib":
++                # joblib used to be vendored in scikit-learn under
++                # ``sklearn.externals.joblib``.
++                if "joblib" in sys.modules:
++                    mod = sys.modules["joblib"]
++                else:
++                    try:
++                        mod = importlib.import_module("joblib")
++                    except ImportError:
++                        mod = importlib.import_module("sklearn.externals.joblib")
+             else:
+-                mod = importlib.import_module(modname)
++                if modname in sys.modules:
++                    mod = sys.modules[modname]
++                else:
++                    mod = importlib.import_module(modname)
+             ver = get_version(mod)
+             deps_info[modname] = ver
+         except ImportError:

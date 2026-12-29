@@ -1,0 +1,27 @@
+diff --git a/django/db/models/sql/query.py b/django/db/models/sql/query.py
+index 4648daf395..01c83d00ac 100644
+--- a/django/db/models/sql/query.py
++++ b/django/db/models/sql/query.py
+@@ -1077,6 +1077,22 @@ class Query(BaseExpression):
+         elif isinstance(value, (list, tuple)):
+             # The items of the iterable may be expressions and therefore need
+             # to be resolved independently.
++            # Preserve the original type (including subclasses) when possible.
++            #
++            # Named tuples (e.g. collections.namedtuple) don't accept an
++            # iterable in their constructor and instead require positional
++            # arguments for each field. Passing a generator as the sole
++            # argument breaks them (e.g. `MyTuple((1, 2))`).
++            is_namedtuple = (
++                isinstance(value, tuple) and
++                hasattr(value, '_fields') and
++                hasattr(value, '_asdict')
++            )
++            if is_namedtuple:
++                return type(value)(*(
++                    self.resolve_lookup_value(sub_value, can_reuse, allow_joins)
++                    for sub_value in value
++                ))
+             return type(value)(
+                 self.resolve_lookup_value(sub_value, can_reuse, allow_joins)
+                 for sub_value in value

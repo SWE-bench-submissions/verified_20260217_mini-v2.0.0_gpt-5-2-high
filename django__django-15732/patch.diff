@@ -1,0 +1,104 @@
+diff --git a/django/db/backends/base/schema.py b/django/db/backends/base/schema.py
+index f2ca8c8df9..e5faa6805d 100644
+--- a/django/db/backends/base/schema.py
++++ b/django/db/backends/base/schema.py
+@@ -528,7 +528,11 @@ class BaseDatabaseSchemaEditor:
+         # Deleted uniques
+         for fields in olds.difference(news):
+             self._delete_composed_index(
+-                model, fields, {"unique": True}, self.sql_delete_unique
++                model,
++                fields,
++                {"unique": True},
++                self.sql_delete_unique,
++                suffix="_uniq",
+             )
+         # Created uniques
+         for field_names in news.difference(olds):
+@@ -550,24 +554,84 @@ class BaseDatabaseSchemaEditor:
+                 fields,
+                 {"index": True, "unique": False},
+                 self.sql_delete_index,
++                suffix="_idx",
+             )
+         # Created indexes
+         for field_names in news.difference(olds):
+             fields = [model._meta.get_field(field) for field in field_names]
+             self.execute(self._create_index_sql(model, fields=fields, suffix="_idx"))
+ 
+-    def _delete_composed_index(self, model, fields, constraint_kwargs, sql):
++    def _delete_composed_index(
++        self, model, fields, constraint_kwargs, sql, suffix=None
++    ):
+         meta_constraint_names = {
+             constraint.name for constraint in model._meta.constraints
+         }
+         meta_index_names = {constraint.name for constraint in model._meta.indexes}
+         columns = [model._meta.get_field(field).column for field in fields]
++        excluded_names = meta_constraint_names | meta_index_names
++
++        identifier_converter = self.connection.introspection.identifier_converter
++
++        def _constraint_name_candidates(constraint_names):
++            """Return a narrowed list of matching constraint names.
++
++            Composed indexes created by Django (unique_together/index_together)
++            have deterministic names. On some databases, a column may also have
++            other unique constraints (e.g. primary key or column-level UNIQUE),
++            so multiple matches are possible.
++            """
++            if not suffix or len(constraint_names) <= 1:
++                return constraint_names
++
++            suffix_to_match = identifier_converter(suffix)
++            expected_name = identifier_converter(
++                self._create_index_name(model._meta.db_table, columns, suffix)
++            )
++            exact = [
++                name
++                for name in constraint_names
++                if identifier_converter(name) == expected_name
++            ]
++            if len(exact) == 1:
++                return exact
++
++            # As a fallback, try to disambiguate using the expected suffix.
++            # This may happen, for example, if the constraint was created under
++            # a different table name (e.g. after db_table renames).
++            suffix_matches = [
++                name
++                for name in constraint_names
++                if identifier_converter(name).endswith(suffix_to_match)
++            ]
++            if len(suffix_matches) == 1:
++                return suffix_matches
++            return constraint_names
++
+         constraint_names = self._constraint_names(
+             model,
+             columns,
+-            exclude=meta_constraint_names | meta_index_names,
++            exclude=excluded_names,
+             **constraint_kwargs,
+         )
++        constraint_names = _constraint_name_candidates(constraint_names)
++
++        if len(constraint_names) != 1 and "primary_key" not in constraint_kwargs:
++            # Avoid accidentally deleting the primary key if it matches the same
++            # columns (e.g. unique_together on a primary key field).
++            non_pk_constraint_names = self._constraint_names(
++                model,
++                columns,
++                exclude=excluded_names,
++                primary_key=False,
++                **constraint_kwargs,
++            )
++            non_pk_constraint_names = _constraint_name_candidates(
++                non_pk_constraint_names
++            )
++            if len(non_pk_constraint_names) == 1:
++                constraint_names = non_pk_constraint_names
++
+         if len(constraint_names) != 1:
+             raise ValueError(
+                 "Found wrong number (%s) of constraints for %s(%s)"

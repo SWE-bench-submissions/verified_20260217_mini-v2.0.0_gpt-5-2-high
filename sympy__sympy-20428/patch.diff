@@ -1,0 +1,28 @@
+diff --git a/sympy/polys/densearith.py b/sympy/polys/densearith.py
+index bce08bb356..cbeaf56d78 100644
+--- a/sympy/polys/densearith.py
++++ b/sympy/polys/densearith.py
+@@ -269,7 +269,11 @@ def dup_mul_ground(f, c, K):
+     if not c or not f:
+         return []
+     else:
+-        return [ cf * c for cf in f ]
++        # NOTE: Even if ``c`` is non-zero, multiplying coefficients in some
++        # domains (e.g. ``EX``) can still produce leading zeros due to
++        # simplification/cancellation. Dense polynomial representations are
++        # expected to be stripped, so ensure the result is canonical.
++        return dup_strip([ cf * c for cf in f ])
+ 
+ 
+ def dmp_mul_ground(f, c, u, K):
+@@ -291,7 +295,9 @@ def dmp_mul_ground(f, c, u, K):
+ 
+     v = u - 1
+ 
+-    return [ dmp_mul_ground(cf, c, v, K) for cf in f ]
++    # As in dup_mul_ground, multiplication can introduce leading zeros in
++    # domains that perform simplification or have zero divisors.
++    return dmp_strip([ dmp_mul_ground(cf, c, v, K) for cf in f ], u)
+ 
+ 
+ def dup_quo_ground(f, c, K):

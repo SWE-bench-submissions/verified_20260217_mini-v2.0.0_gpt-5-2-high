@@ -1,0 +1,91 @@
+diff --git a/sympy/sets/contains.py b/sympy/sets/contains.py
+index b2d4268d12..669c642600 100644
+--- a/sympy/sets/contains.py
++++ b/sympy/sets/contains.py
+@@ -6,8 +6,7 @@
+ 
+ 
+ class Contains(BooleanFunction):
+-    """
+-    Asserts that x is an element of the set S.
++    """Asserts that ``x`` is an element of the set ``S``.
+ 
+     Examples
+     ========
+@@ -26,6 +25,7 @@ class Contains(BooleanFunction):
+ 
+     .. [1] https://en.wikipedia.org/wiki/Element_%28mathematics%29
+     """
++
+     @classmethod
+     def eval(cls, x, s):
+ 
+@@ -45,4 +45,67 @@ def binary_symbols(self):
+             isinstance(i, (Eq, Ne))])
+ 
+     def as_set(self):
+-        raise NotImplementedError()
++        """Return a Set corresponding to this predicate.
++
++        ``Contains`` is a Boolean predicate (not itself a Set) so this delegates
++        to :meth:`sympy.logic.boolalg.Boolean.as_set` which provides generic
++        handling and dispatches to :meth:`_eval_as_set`.
++        """
++        return super().as_set()
++
++    def _eval_as_set(self):
++        """Return the set of values for which this predicate is True.
++
++        This method is used by :meth:`~sympy.logic.boolalg.Boolean.as_set` for
++        univariate boolean expressions.
++
++        If membership cannot be reduced to a set or a solvable boolean
++        condition, a :class:`~sympy.sets.conditionset.ConditionSet` is returned
++        as a fallback.
++        """
++        from sympy.sets.conditionset import ConditionSet
++
++        element, set_ = self.args
++
++        free = self.free_symbols
++        if len(free) != 1:
++            raise NotImplementedError(
++                "as_set is only implemented for univariate Contains")
++        sym = next(iter(free))
++
++        # If the element is the free symbol and the set is independent of that
++        # symbol, then this predicate holds exactly on that set.
++        if element == sym and not set_.has(sym):
++            return set_
++
++        # Try to obtain a more explicit membership condition from the set.
++        cond = set_.contains(element)
++
++        if cond in (S.true, S.false):
++            return cond.as_set()
++
++        # Some Set.contains implementations may directly return a Set.
++        if isinstance(cond, Set):
++            return cond
++
++        # If membership cannot be reduced (still a Contains), then the common
++        # case ``Contains(sym, set_)`` corresponds to the underlying set if that
++        # set does not depend on the symbol.
++        if isinstance(cond, Contains):
++            if cond.args[0] == sym and not cond.args[1].has(sym):
++                return cond.args[1]
++
++            # If the set depends on the symbol then returning it directly would
++            # be incorrect and ConditionSet would simplify to it, too.
++            if cond.args[0] == sym and cond.args[1].has(sym):
++                raise NotImplementedError(
++                    "as_set is not implemented for Contains with a set "
++                    "depending on the free symbol")
++
++            return ConditionSet(sym, cond, S.UniversalSet)
++
++        # Delegate to the derived membership condition.
++        try:
++            return cond.as_set()
++        except NotImplementedError:
++            return ConditionSet(sym, cond, S.UniversalSet)

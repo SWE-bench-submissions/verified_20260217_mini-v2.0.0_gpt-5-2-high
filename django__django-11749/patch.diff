@@ -1,0 +1,67 @@
+diff --git a/django/core/management/__init__.py b/django/core/management/__init__.py
+index 5f2e64761e..f6166cd8c3 100644
+--- a/django/core/management/__init__.py
++++ b/django/core/management/__init__.py
+@@ -130,12 +130,57 @@ def call_command(command_name, *args, **options):
+                 yield opt
+ 
+     parser_actions = list(get_actions(parser))
++
++    def get_mutually_exclusive_groups(parser):
++        """Parser mutually exclusive groups and groups from sub-parser choices."""
++        yield from parser._mutually_exclusive_groups
++        for opt in parser._actions:
++            if isinstance(opt, _SubParsersAction):
++                for sub_opt in opt.choices.values():
++                    yield from get_mutually_exclusive_groups(sub_opt)
++
++    # If a mutually exclusive group is required, argparse validates that at
++    # least one of the group options is present *during parsing*. When calling
++    # a command programmatically, required options are passed in via **options
++    # and merged into defaults after parsing. Therefore, any options that may be
++    # needed to satisfy required-argument validation must be included in the
++    # simulated parse.
++    required_group_dests = set()
++    for group in get_mutually_exclusive_groups(parser):
++        if group.required:
++            required_group_dests.update(action.dest for action in group._group_actions)
++
++    def option_as_args(action, value):
++        """Return a list of args suitable for parser.parse_args()."""
++        option_string = min(action.option_strings)
++
++        # Flag options (store_true/store_false/store_const, etc.).
++        if action.nargs == 0:
++            # Only add the option if the provided value corresponds to the
++            # value that would be set by specifying the option on the command
++            # line.
++            return [option_string] if value == action.const else []
++
++        # Skip empty values (they won't satisfy required-argument validation).
++        if value is None:
++            return []
++
++        # Iterable values for multi-value options.
++        if isinstance(value, (list, tuple)):
++            return [option_string, *map(str, value)] if value else []
++
++        # Use --opt=value to avoid ambiguity when values start with '-'.
++        return [f'{option_string}={value}']
++
+     # Any required arguments which are passed in via **options must be passed
+-    # to parse_args().
+-    parse_args += [
+-        '{}={}'.format(min(opt.option_strings), arg_options[opt.dest])
+-        for opt in parser_actions if opt.required and opt.dest in options
+-    ]
++    # to parse_args(). This includes required mutually exclusive groups.
++    for opt in parser_actions:
++        if (
++            opt.option_strings and
++            opt.dest in arg_options and
++            (opt.required or opt.dest in required_group_dests)
++        ):
++            parse_args += option_as_args(opt, arg_options[opt.dest])
+     defaults = parser.parse_args(args=parse_args)
+     defaults = dict(defaults._get_kwargs(), **arg_options)
+     # Raise an error if any unknown options were passed.

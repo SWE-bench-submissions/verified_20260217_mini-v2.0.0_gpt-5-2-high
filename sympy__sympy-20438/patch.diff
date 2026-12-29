@@ -1,0 +1,112 @@
+diff --git a/sympy/core/relational.py b/sympy/core/relational.py
+index e2e0b7fbcc..4ea73e7d7b 100644
+--- a/sympy/core/relational.py
++++ b/sympy/core/relational.py
+@@ -302,6 +302,7 @@ def equals(self, other, failing_expression=False):
+ 
+     def _eval_simplify(self, **kwargs):
+         from .add import Add
++        from .expr import Expr
+         r = self
+         r = r.func(*[i.simplify(**kwargs) for i in r.args])
+         if r.is_Relational:
+@@ -311,7 +312,7 @@ def _eval_simplify(self, **kwargs):
+             v = None
+             if dif.is_comparable:
+                 v = dif.n(2)
+-            elif dif.equals(0):  # XXX this is expensive
++            elif isinstance(dif, Expr) and dif.equals(0):  # XXX this is expensive
+                 v = S.Zero
+             if v is not None:
+                 r = r.func._eval_relation(v, S.Zero)
+diff --git a/sympy/sets/handlers/comparison.py b/sympy/sets/handlers/comparison.py
+index 6f7a19fccf..b6483ae389 100644
+--- a/sympy/sets/handlers/comparison.py
++++ b/sympy/sets/handlers/comparison.py
+@@ -49,6 +49,38 @@ def _eval_is_eq(lhs, rhs): # noqa: F811
+     return tfn[fuzzy_and(map(fuzzy_bool, eqs))]
+ 
+ 
++@dispatch(ProductSet, FiniteSet) # type:ignore
++def _eval_is_eq(lhs, rhs): # noqa: F811
++    # Only attempt to decide this by enumeration when the product is
++    # definitely finite.
++    if lhs.is_finite_set is not True or lhs.is_iterable is not True:
++        return None
++
++    try:
++        if len(lhs) != len(rhs):
++            return False
++    except TypeError:
++        pass
++
++    return tfn[fuzzy_and([lhs.is_subset(rhs), rhs.is_subset(lhs)])]
++
++
++@dispatch(FiniteSet, ProductSet) # type:ignore
++def _eval_is_eq(lhs, rhs): # noqa: F811
++    # Only attempt to decide this by enumeration when the product is
++    # definitely finite.
++    if rhs.is_finite_set is not True or rhs.is_iterable is not True:
++        return None
++
++    try:
++        if len(lhs) != len(rhs):
++            return False
++    except TypeError:
++        pass
++
++    return tfn[fuzzy_and([lhs.is_subset(rhs), rhs.is_subset(lhs)])]
++
++
+ @dispatch(Set, Basic) # type:ignore
+ def _eval_is_eq(lhs, rhs): # noqa: F811
+     return False
+diff --git a/sympy/sets/sets.py b/sympy/sets/sets.py
+index 3c4aa86e36..7ca6429c00 100644
+--- a/sympy/sets/sets.py
++++ b/sympy/sets/sets.py
+@@ -801,6 +801,43 @@ def _contains(self, element):
+ 
+         return fuzzy_and(s._contains(e) for s, e in zip(self.sets, element))
+ 
++    def _eval_is_subset(self, other):
++        """Return a fuzzy bool indicating whether ``self`` is a subset of ``other``.
++
++        In particular this can decide cases like a finite ``ProductSet`` being
++        a subset of a :class:`~.FiniteSet` of tuples representing the same set.
++        """
++        if isinstance(other, ProductSet):
++            if len(self.sets) != len(other.sets):
++                # Nonempty ProductSet elements are Tuples with a fixed length.
++                # If the lengths disagree then containment is impossible.
++                if self.is_empty is False:
++                    return False
++                return None
++            return fuzzy_and(a.is_subset(b) for a, b in zip(self.sets, other.sets))
++
++        if isinstance(other, FiniteSet):
++            # Only attempt to enumerate a ProductSet when it is definitely finite.
++            if self.is_finite_set is not True or self.is_iterable is not True:
++                return None
++
++            # Quick cardinality check when possible.
++            try:
++                if len(self) > len(other):
++                    return False
++            except TypeError:
++                pass
++
++            for e in self:
++                c = other._contains(e)
++                if c is False:
++                    return False
++                if c is None:
++                    return None
++            return True
++
++        return None
++
+     def as_relational(self, *symbols):
+         symbols = [_sympify(s) for s in symbols]
+         if len(symbols) != len(self.sets) or not all(

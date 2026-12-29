@@ -1,0 +1,146 @@
+diff --git a/django/db/migrations/operations/models.py b/django/db/migrations/operations/models.py
+index 967a91fdc8..39735595bf 100644
+--- a/django/db/migrations/operations/models.py
++++ b/django/db/migrations/operations/models.py
+@@ -303,6 +303,47 @@ class CreateModel(ModelOperation):
+                         managers=self.managers,
+                     ),
+                 ]
++        elif (
++            type(operation) is AddIndex
++            and self.name_lower == operation.model_name_lower
++            and not self.options.get("proxy", False)
++        ):
++            options = self.options.copy()
++            options["indexes"] = [*options.get("indexes", []), operation.index]
++            return [
++                CreateModel(
++                    self.name,
++                    fields=self.fields,
++                    options=options,
++                    bases=self.bases,
++                    managers=self.managers,
++                ),
++            ]
++        elif (
++            type(operation) is RemoveIndex
++            and self.name_lower == operation.model_name_lower
++            and any(
++                idx.name.lower() == operation.name.lower()
++                for idx in self.options.get("indexes", [])
++            )
++        ):
++            # Remove the index from the model definition if it was previously
++            # included (e.g., after optimization absorbed a prior AddIndex).
++            options = self.options.copy()
++            options["indexes"] = [
++                idx
++                for idx in options.get("indexes", [])
++                if idx.name.lower() != operation.name.lower()
++            ]
++            return [
++                CreateModel(
++                    self.name,
++                    fields=self.fields,
++                    options=options,
++                    bases=self.bases,
++                    managers=self.managers,
++                ),
++            ]
+         return super().reduce(operation, app_label)
+ 
+ 
+@@ -807,6 +848,17 @@ class IndexOperation(Operation):
+     def model_name_lower(self):
+         return self.model_name.lower()
+ 
++    def references_model(self, name, app_label):
++        return name.lower() == self.model_name_lower
++
++    def can_reduce_through(self, operation, app_label):
++        return not operation.references_model(self.model_name, app_label)
++
++    def reduce(self, operation, app_label):
++        return super().reduce(operation, app_label) or self.can_reduce_through(
++            operation, app_label
++        )
++
+ 
+ class AddIndex(IndexOperation):
+     """Add an index on a model."""
+@@ -861,6 +913,60 @@ class AddIndex(IndexOperation):
+     def migration_name_fragment(self):
+         return "%s_%s" % (self.model_name_lower, self.index.name.lower())
+ 
++    def references_field(self, model_name, name, app_label):
++        if model_name.lower() != self.model_name_lower:
++            return False
++        # If we can't reliably introspect field references (expressions/
++        # conditional indexes), be conservative.
++        if self.index.expressions or getattr(self.index, "condition", None):
++            return True
++        name_lower = name.lower()
++        if any(name_lower == field.lower() for field in self.index.fields):
++            return True
++        include = getattr(self.index, "include", None) or []
++        return any(name_lower == field.lower() for field in include)
++
++    def reduce(self, operation, app_label):
++        if (
++            isinstance(operation, RemoveIndex)
++            and self.model_name_lower == operation.model_name_lower
++            and self.index.name.lower() == operation.name.lower()
++        ):
++            return []
++        if (
++            isinstance(operation, RenameIndex)
++            and self.model_name_lower == operation.model_name_lower
++            and operation.old_name
++            and self.index.name.lower() == operation.old_name.lower()
++        ):
++            index = self.index.clone()
++            index.name = operation.new_name
++            return [self.__class__(self.model_name, index)]
++        if (
++            isinstance(operation, DeleteModel)
++            and self.model_name_lower == operation.name_lower
++        ):
++            return [operation]
++
++        # Allow optimization through operations that don't reference any of the
++        # indexed fields.
++        if (
++            operation.references_model(self.model_name, app_label)
++            and not self.index.expressions
++            and not getattr(self.index, "condition", None)
++        ):
++            indexed_fields = [
++                *self.index.fields,
++                *(getattr(self.index, "include", None) or []),
++            ]
++            if indexed_fields and all(
++                not operation.references_field(self.model_name, f, app_label)
++                for f in indexed_fields
++            ):
++                return True
++
++        return super().reduce(operation, app_label)
++
+ 
+ class RemoveIndex(IndexOperation):
+     """Remove an index from a model."""
+@@ -904,6 +1010,14 @@ class RemoveIndex(IndexOperation):
+     def migration_name_fragment(self):
+         return "remove_%s_%s" % (self.model_name_lower, self.name.lower())
+ 
++    def reduce(self, operation, app_label):
++        if (
++            isinstance(operation, DeleteModel)
++            and self.model_name_lower == operation.name_lower
++        ):
++            return [operation]
++        return super().reduce(operation, app_label)
++
+ 
+ class RenameIndex(IndexOperation):
+     """Rename an index."""

@@ -1,0 +1,43 @@
+diff --git a/src/_pytest/logging.py b/src/_pytest/logging.py
+index a4f4214b1..0fc7d61a0 100644
+--- a/src/_pytest/logging.py
++++ b/src/_pytest/logging.py
+@@ -341,8 +341,21 @@ class LogCaptureHandler(logging_StreamHandler):
+         self.records.append(record)
+         super().emit(record)
+ 
+-    def reset(self) -> None:
+-        self.records = []
++    def reset(self, *, replace_records: bool = True) -> None:
++        """Reset the handler state.
++
++        By default this also replaces the internal ``records`` list with a new
++        list. This is important for pytest's phase-based capturing: each test
++        phase (setup/call/teardown) keeps its own independent list of records.
++
++        When ``replace_records`` is False, the existing list is cleared in-place
++        instead, preserving references held elsewhere (for example by
++        :meth:`LogCaptureFixture.get_records`).
++        """
++        if replace_records:
++            self.records = []
++        else:
++            self.records.clear()
+         self.stream = StringIO()
+ 
+     def handleError(self, record: logging.LogRecord) -> None:
+@@ -439,8 +452,12 @@ class LogCaptureFixture:
+         return [r.getMessage() for r in self.records]
+ 
+     def clear(self) -> None:
+-        """Reset the list of log records and the captured log text."""
+-        self.handler.reset()
++        """Reset the list of log records and the captured log text.
++
++        This clears the current phase records in-place so that
++        :meth:`get_records` remains consistent with :attr:`records`.
++        """
++        self.handler.reset(replace_records=False)
+ 
+     def set_level(self, level: Union[int, str], logger: Optional[str] = None) -> None:
+         """Set the level of a logger for the duration of a test.

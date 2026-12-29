@@ -1,0 +1,21 @@
+diff --git a/sympy/polys/rings.py b/sympy/polys/rings.py
+index 12bd2fc920..60d03c5e2b 100644
+--- a/sympy/polys/rings.py
++++ b/sympy/polys/rings.py
+@@ -616,8 +616,14 @@ def set_ring(self, new_ring):
+             return new_ring.from_dict(self, self.ring.domain)
+ 
+     def as_expr(self, *symbols):
+-        if symbols and len(symbols) != self.ring.ngens:
+-            raise ValueError("not enough symbols, expected %s got %s" % (self.ring.ngens, len(symbols)))
++        if symbols:
++            # Accept either ``as_expr(x, y, z)`` or ``as_expr((x, y, z))``.
++            if len(symbols) == 1 and isinstance(symbols[0], (tuple, list)):
++                symbols = tuple(symbols[0])
++
++            if len(symbols) != self.ring.ngens:
++                raise ValueError(
++                    "expected %s symbols, got %s" % (self.ring.ngens, len(symbols)))
+         else:
+             symbols = self.ring.symbols
+ 

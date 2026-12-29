@@ -1,0 +1,29 @@
+diff --git a/sphinx/domains/python.py b/sphinx/domains/python.py
+index 3ca730e30..86d7489b6 100644
+--- a/sphinx/domains/python.py
++++ b/sphinx/domains/python.py
+@@ -100,7 +100,10 @@ def _parse_annotation(annotation: str) -> List[Node]:
+             for elem in node.elts:
+                 result.extend(unparse(elem))
+                 result.append(addnodes.desc_sig_punctuation('', ', '))
+-            result.pop()
++            # ``Callable[[], T]`` uses an empty list literal to represent
++            # no-argument callables.  Avoid removing the opening bracket.
++            if node.elts:
++                result.pop()
+             result.append(addnodes.desc_sig_punctuation('', ']'))
+             return result
+         elif isinstance(node, ast.Module):
+@@ -114,6 +117,12 @@ def _parse_annotation(annotation: str) -> List[Node]:
+             result.append(addnodes.desc_sig_punctuation('', ']'))
+             return result
+         elif isinstance(node, ast.Tuple):
++            # ``Tuple[()]`` is used to represent an empty tuple type.
++            # In this case, the AST contains an ``ast.Tuple`` node with
++            # no elements.  Keep the parentheses to preserve the meaning.
++            if not node.elts:
++                return [addnodes.desc_sig_punctuation('', '()')]
++
+             result = []
+             for elem in node.elts:
+                 result.extend(unparse(elem))

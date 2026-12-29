@@ -1,0 +1,19 @@
+diff --git a/sympy/core/_print_helpers.py b/sympy/core/_print_helpers.py
+index 96d7e72676..95033e2bc7 100644
+--- a/sympy/core/_print_helpers.py
++++ b/sympy/core/_print_helpers.py
+@@ -17,6 +17,14 @@ class Printable:
+     This also adds support for LaTeX printing in jupyter notebooks.
+     """
+ 
++    # Printable is a mixin that should not add per-instance state.
++    #
++    # If a class in the MRO does not define ``__slots__``, Python creates an
++    # instance ``__dict__`` for all subclasses, even if those subclasses define
++    # their own ``__slots__``. This defeats the memory/performance intent of
++    # using slots in SymPy core classes (e.g. ``Symbol``).
++    __slots__ = ()
++
+     # Note, we always use the default ordering (lex) in __str__ and __repr__,
+     # regardless of the global setting. See issue 5487.
+     def __str__(self):

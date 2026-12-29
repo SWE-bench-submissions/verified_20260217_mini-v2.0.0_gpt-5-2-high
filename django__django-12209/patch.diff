@@ -1,0 +1,82 @@
+diff --git a/django/db/models/base.py b/django/db/models/base.py
+index e3b14a41a0..d1108d7eef 100644
+--- a/django/db/models/base.py
++++ b/django/db/models/base.py
+@@ -415,6 +415,20 @@ class Model(metaclass=ModelBase):
+         # Set up the storage for instance state
+         self._state = ModelState()
+ 
++        # Track whether the primary key was explicitly provided when the
++        # instance was constructed. This is used by the save() machinery to
++        # decide whether it can safely skip an UPDATE query when the primary
++        # key has a default.
++        pk_provided = False
++        pk = opts.pk
++        if kwargs:
++            if 'pk' in kwargs and kwargs['pk'] is not _DEFERRED and kwargs['pk'] is not None:
++                pk_provided = True
++            elif pk.attname in kwargs and kwargs[pk.attname] is not None:
++                pk_provided = True
++            elif pk.name in kwargs and kwargs[pk.name] is not None:
++                pk_provided = True
++
+         # There is a rather weird disparity here; if kwargs, it's set, then args
+         # overrides it. It should be one or the other; don't duplicate the work
+         # The reason for the kwargs check is that standard iterator passes in by
+@@ -432,6 +446,8 @@ class Model(metaclass=ModelBase):
+             for val, field in zip(args, fields_iter):
+                 if val is _DEFERRED:
+                     continue
++                if field.primary_key and val is not None:
++                    pk_provided = True
+                 _setattr(self, field.attname, val)
+         else:
+             # Slower, kwargs-ready version.
+@@ -439,6 +455,8 @@ class Model(metaclass=ModelBase):
+             for val, field in zip(args, fields_iter):
+                 if val is _DEFERRED:
+                     continue
++                if field.primary_key and val is not None:
++                    pk_provided = True
+                 _setattr(self, field.attname, val)
+                 kwargs.pop(field.name, None)
+ 
+@@ -485,6 +503,17 @@ class Model(metaclass=ModelBase):
+                 if val is not _DEFERRED:
+                     _setattr(self, field.attname, val)
+ 
++        # Record whether the primary key value came from a field default. If
++        # the primary key later changes, the save() machinery will detect that
++        # and fall back to the update-then-insert behavior.
++        pk_val = getattr(self, pk.attname)
++        if not pk_provided and pk.has_default() and pk_val is not None:
++            self._state.pk_default = True
++            self._state.pk_default_value = pk_val
++        else:
++            self._state.pk_default = False
++            self._state.pk_default_value = None
++
+         if kwargs:
+             property_names = opts._property_names
+             for prop in tuple(kwargs):
+@@ -847,12 +876,17 @@ class Model(metaclass=ModelBase):
+         if not pk_set and (force_update or update_fields):
+             raise ValueError("Cannot force an update in save() with no primary key.")
+         updated = False
+-        # Skip an UPDATE when adding an instance and primary key has a default.
++        # When adding an instance whose primary key was populated from a field
++        # default, force an INSERT to avoid an unnecessary UPDATE query. If the
++        # primary key was explicitly set (e.g. on a new instance created with an
++        # explicit pk, or via loaddata fixtures), keep the historical behavior
++        # of trying an UPDATE first.
+         if (
+             not force_insert and
+             self._state.adding and
+-            self._meta.pk.default and
+-            self._meta.pk.default is not NOT_PROVIDED
++            meta.pk.has_default() and
++            getattr(self._state, 'pk_default', False) and
++            getattr(self._state, 'pk_default_value', None) == pk_val
+         ):
+             force_insert = True
+         # If possible, try an UPDATE. If that doesn't update anything, do an INSERT.

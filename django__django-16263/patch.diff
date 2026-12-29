@@ -1,0 +1,172 @@
+diff --git a/django/db/models/sql/query.py b/django/db/models/sql/query.py
+index 9735ce10c8..9d546b5628 100644
+--- a/django/db/models/sql/query.py
++++ b/django/db/models/sql/query.py
+@@ -545,11 +545,167 @@ class Query(BaseExpression):
+ 
+         return dict(zip(outer_query.annotation_select, result))
+ 
++    def _strip_unused_annotations_for_count(self):
++        """Strip annotations that have no effect on a count() query.
++
++        QuerySet.count() performs a COUNT() aggregation over a clone of the
++        current query. Any annotations that aren't referenced by filtering,
++        grouping, other annotations, or ordering (when ordering must be
++        preserved) unnecessarily increase query complexity and can introduce
++        joins.
++
++        This method removes such annotations and recomputes join refcounts so
++        that joins introduced solely by those annotations are omitted from the
++        resulting SQL.
++        """
++        if not self.annotations:
++            return
++
++        # Ordering is only preserved in the count subquery when it can't be
++        # cleared without side effects.
++        preserve_ordering = self.is_sliced or bool(self.distinct_fields)
++
++        referenced = set()
++        annotation_expr_map = {
++            id(expr): alias for alias, expr in self.annotations.items()
++        }
++
++        def add_annotation_ref_from_string(name):
++            # Handle annotations whose alias contains LOOKUP_SEP by checking
++            # each prefix.
++            parts = name.split(LOOKUP_SEP)
++            for n in range(1, len(parts) + 1):
++                alias = LOOKUP_SEP.join(parts[:n])
++                if alias in self.annotations:
++                    referenced.add(alias)
++                    break
++
++        def walk_expression(expr, *, _seen=None):
++            if expr is None:
++                return
++            if _seen is None:
++                _seen = set()
++            expr_id = id(expr)
++            if expr_id in _seen:
++                return
++            _seen.add(expr_id)
++
++            if (alias := annotation_expr_map.get(expr_id)) is not None:
++                referenced.add(alias)
++
++            if isinstance(expr, Ref):
++                if expr.refs in self.annotations:
++                    referenced.add(expr.refs)
++            elif isinstance(expr, F):
++                if expr.name in self.annotations:
++                    referenced.add(expr.name)
++
++            if hasattr(expr, "get_source_expressions"):
++                for subexpr in expr.get_source_expressions() or ():
++                    walk_expression(subexpr, _seen=_seen)
++
++        # References in WHERE/HAVING/QUALIFY.
++        walk_expression(self.where)
++
++        # References in GROUP BY.
++        if self.group_by is not True and self.group_by is not None:
++            for expr in self.group_by:
++                if isinstance(expr, str):
++                    add_annotation_ref_from_string(expr)
++                else:
++                    walk_expression(expr)
++
++        # References in ordering when it must be preserved (slicing or
++        # distinct(fields)).
++        if preserve_ordering:
++            if self.extra_order_by:
++                ordering = self.extra_order_by
++            elif not self.default_ordering:
++                ordering = self.order_by
++            elif self.order_by:
++                ordering = self.order_by
++            elif (meta := self.get_meta()) and meta.ordering:
++                ordering = meta.ordering
++            else:
++                ordering = ()
++            for item in ordering:
++                if isinstance(item, str):
++                    if item == "?":
++                        continue
++                    if item.startswith("-"):
++                        item = item[1:]
++                    if "." in item:
++                        # extra(order_by=...) raw reference.
++                        continue
++                    add_annotation_ref_from_string(item)
++                else:
++                    walk_expression(item)
++
++        # References between annotations (closure).
++        pending = set(referenced)
++        while pending:
++            alias = pending.pop()
++            expr = self.annotations.get(alias)
++            before = set(referenced)
++            walk_expression(expr)
++            pending.update(referenced - before)
++
++        # Strip any annotations that aren't referenced.
++        removable = set(self.annotations) - referenced
++        if not removable:
++            return
++        for alias in removable:
++            del self.annotations[alias]
++
++        if self.annotation_select_mask is not None:
++            new_mask = self.annotation_select_mask.intersection(self.annotations)
++            self.set_annotation_mask(new_mask)
++        else:
++            # Ensure annotation_select is recalculated.
++            self._annotation_select_cache = None
++
++        # Strip unused annotations from combined queries too.
++        if self.combined_queries:
++            for query in self.combined_queries:
++                query._strip_unused_annotations_for_count()
++
++        self._recompute_alias_refcounts()
++
++    def _recompute_alias_refcounts(self):
++        """Recompute alias refcounts based on remaining expressions."""
++        if not self.alias_refcount:
++            return
++        for alias in self.alias_refcount:
++            self.alias_refcount[alias] = 0
++
++        exprs = [self.where] if self.where is not None else []
++        exprs.extend(self.select)
++        exprs.extend(self.annotations.values())
++        if self.group_by is not None and self.group_by is not True:
++            exprs.extend(expr for expr in self.group_by if not isinstance(expr, str))
++
++        used_aliases = set(self._gen_col_aliases(exprs))
++        needed = set()
++        for alias in used_aliases:
++            # Ignore aliases which aren't part of this query (e.g. those from
++            # nested subqueries).
++            if alias not in self.alias_map:
++                continue
++            while alias is not None and alias in self.alias_map:
++                needed.add(alias)
++                join = self.alias_map[alias]
++                alias = getattr(join, "parent_alias", None)
++
++        for alias in needed:
++            if alias in self.alias_refcount:
++                self.alias_refcount[alias] = 1
++
+     def get_count(self, using):
+         """
+         Perform a COUNT() query using the current filter constraints.
+         """
+         obj = self.clone()
++        obj._strip_unused_annotations_for_count()
+         obj.add_annotation(Count("*"), alias="__count", is_summary=True)
+         return obj.get_aggregation(using, ["__count"])["__count"]
+ 

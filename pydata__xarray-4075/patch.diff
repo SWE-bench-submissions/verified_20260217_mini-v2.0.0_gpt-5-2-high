@@ -1,0 +1,17 @@
+diff --git a/xarray/core/weighted.py b/xarray/core/weighted.py
+index 996d2e4c..a8bc030f 100644
+--- a/xarray/core/weighted.py
++++ b/xarray/core/weighted.py
+@@ -140,7 +140,11 @@ class Weighted:
+         """ Calculate the sum of weights, accounting for missing values """
+ 
+         # we need to mask data values that are nan; else the weights are wrong
+-        mask = da.notnull()
++        # NOTE: `mask` is always boolean, but `dot` on boolean arrays uses
++        # boolean logic (rather than arithmetic) and returns a boolean result.
++        # Converting the mask to an integer ensures `sum_of_weights` is
++        # calculated arithmetically, e.g. when `weights` are also boolean.
++        mask = da.notnull().astype(int)
+ 
+         sum_of_weights = self._reduce(mask, self.weights, dim=dim, skipna=False)
+ 

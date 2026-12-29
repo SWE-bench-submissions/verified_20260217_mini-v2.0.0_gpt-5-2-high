@@ -1,0 +1,27 @@
+diff --git a/pylint/lint/run.py b/pylint/lint/run.py
+index a7e5d557..f0d543c9 100644
+--- a/pylint/lint/run.py
++++ b/pylint/lint/run.py
+@@ -58,6 +58,10 @@ def _query_cpu() -> int | None:
+             cpu_shares = int(file.read().rstrip())
+         # For AWS, gives correct value * 1024.
+         avail_cpu = int(cpu_shares / 1024)
++    # The above heuristics can produce 0 for very small CPU quotas / shares.
++    # Pylint's parallel mode requires at least one worker.
++    if avail_cpu is not None and avail_cpu < 1:
++        return 1
+     return avail_cpu
+ 
+ 
+@@ -76,8 +80,9 @@ def _cpu_count() -> int:
+     else:
+         cpu_count = 1
+     if cpu_share is not None:
+-        return min(cpu_share, cpu_count)
+-    return cpu_count
++        cpu_count = min(cpu_share, cpu_count)
++    # Make sure we never return 0, which would crash multiprocessing.Pool.
++    return max(1, cpu_count)
+ 
+ 
+ UNUSED_PARAM_SENTINEL = object()

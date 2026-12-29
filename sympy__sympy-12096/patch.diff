@@ -1,0 +1,94 @@
+diff --git a/sympy/assumptions/sathandlers.py b/sympy/assumptions/sathandlers.py
+index fd4584e8f..96585a7c6 100644
+--- a/sympy/assumptions/sathandlers.py
++++ b/sympy/assumptions/sathandlers.py
+@@ -1,6 +1,10 @@
+ from __future__ import print_function, division
+ 
+-from collections import MutableMapping, defaultdict
++try:
++    from collections.abc import MutableMapping
++except ImportError:  # pragma: no cover
++    from collections import MutableMapping
++from collections import defaultdict
+ 
+ from sympy.core import (Add, Mul, Pow, Integer, Number, NumberSymbol,)
+ from sympy.core.numbers import ImaginaryUnit
+diff --git a/sympy/core/basic.py b/sympy/core/basic.py
+index 213508954..a8ec61f64 100644
+--- a/sympy/core/basic.py
++++ b/sympy/core/basic.py
+@@ -1,6 +1,9 @@
+ """Base class for all the objects in SymPy"""
+ from __future__ import print_function, division
+-from collections import Mapping
++try:
++    from collections.abc import Mapping
++except ImportError:  # pragma: no cover
++    from collections import Mapping
+ 
+ from .assumptions import BasicMeta, ManagedProperties
+ from .cache import cacheit
+diff --git a/sympy/core/function.py b/sympy/core/function.py
+index 1b8005e1d..8cd6277d2 100644
+--- a/sympy/core/function.py
++++ b/sympy/core/function.py
+@@ -506,11 +506,41 @@ def _eval_evalf(self, prec):
+                 fname = MPMATH_TRANSLATIONS[fname]
+             func = getattr(mpmath, fname)
+         except (AttributeError, KeyError):
++            # Fall back to a numerical implementation attached to the function
++            # (e.g. via sympy.utilities.lambdify.implemented_function).
+             try:
+-                return Float(self._imp_(*self.args), prec)
++                imp = self._imp_
++            except AttributeError:
++                return
++
++            # Convert arguments to mpmath types at higher precision.
++            # This ensures that nested implemented functions are evaluated
++            # numerically before being passed to the outer implementation.
++            try:
++                args = [arg._to_mpmath(prec + 5) for arg in self.args]
++            except ValueError:
++                return
++
++            try:
++                with mpmath.workprec(prec):
++                    v = imp(*args)
+             except (AttributeError, TypeError, ValueError):
+                 return
+ 
++            # Avoid sympify(mpf) which would drop down to double precision.
++            if hasattr(v, '_mpf_') or hasattr(v, '_mpc_'):
++                return Expr._from_mpmath(v, prec)
++
++            # Otherwise, recursively evalf the result (this handles expressions
++            # containing other implemented functions).
++            try:
++                return sympify(v)._evalf(prec)
++            except Exception:
++                try:
++                    return Float(v, prec)
++                except (TypeError, ValueError):
++                    return
++
+         # Convert all args to mpf or mpc
+         # Convert the arguments to *higher* precision than requested for the
+         # final result.
+diff --git a/sympy/plotting/plot.py b/sympy/plotting/plot.py
+index 664602d6b..1c65b225f 100644
+--- a/sympy/plotting/plot.py
++++ b/sympy/plotting/plot.py
+@@ -25,7 +25,10 @@
+ from __future__ import print_function, division
+ 
+ import inspect
+-from collections import Callable
++try:
++    from collections.abc import Callable
++except ImportError:  # pragma: no cover
++    from collections import Callable
+ import warnings
+ import sys
+ 

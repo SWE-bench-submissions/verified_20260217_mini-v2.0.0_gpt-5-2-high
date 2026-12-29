@@ -1,0 +1,181 @@
+diff --git a/sphinx/directives/other.py b/sphinx/directives/other.py
+index 35e16e623..786fd05e6 100644
+--- a/sphinx/directives/other.py
++++ b/sphinx/directives/other.py
+@@ -1,5 +1,5 @@
+ import re
+-from typing import TYPE_CHECKING, Any, Dict, List, cast
++from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple, cast
+ 
+ from docutils import nodes
+ from docutils.nodes import Element, Node
+@@ -25,6 +25,38 @@ glob_re = re.compile(r'.*[*?\[].*')
+ logger = logging.getLogger(__name__)
+ 
+ 
++def _resolve_generated_toctree_entry(env: Any, docname: str) -> Optional[Tuple[str, str]]:
++    """Resolve *docname* as a generated page if possible.
++
++    Sphinx generates some pages without a source document (for example
++    *genindex*, *search* and domain indices like *py-modindex*).  Users often
++    try to include these in a ``toctree``.
++
++    This helper returns ``(title, target_docname)`` for such pages, or ``None``
++    if *docname* does not refer to a generated page.
++    """
++    try:
++        std = env.get_domain('std')
++    except Exception:
++        return None
++
++    if docname not in std.anonlabels:
++        return None
++
++    target_docname, target_id = std.anonlabels[docname]
++    if target_id:
++        # Only accept page-level targets (index pages use empty node-id).
++        return None
++
++    if target_docname in env.found_docs:
++        # The target is a real document; normal toctree handling should apply.
++        return None
++
++    title = std.labels.get(docname, (None, None, docname))[2]
++    return title, target_docname
++
++
++
+ def int_or_nothing(argument: str) -> int:
+     if not argument:
+         return 999
+@@ -119,16 +151,22 @@ class TocTree(SphinxDirective):
+                 if url_re.match(ref) or ref == 'self':
+                     toctree['entries'].append((title, ref))
+                 elif docname not in self.env.found_docs:
+-                    if excluded(self.env.doc2path(docname, False)):
+-                        message = __('toctree contains reference to excluded document %r')
+-                        subtype = 'excluded'
++                    generated = _resolve_generated_toctree_entry(self.env, docname)
++                    if generated is not None:
++                        # A generated page (ex. genindex, search, py-modindex).
++                        default_title, target = generated
++                        toctree['entries'].append((title or default_title, target))
+                     else:
+-                        message = __('toctree contains reference to nonexisting document %r')
+-                        subtype = 'not_readable'
+-
+-                    logger.warning(message, docname, type='toc', subtype=subtype,
+-                                   location=toctree)
+-                    self.env.note_reread()
++                        if excluded(self.env.doc2path(docname, False)):
++                            message = __('toctree contains reference to excluded document %r')
++                            subtype = 'excluded'
++                        else:
++                            message = __('toctree contains reference to nonexisting document %r')
++                            subtype = 'not_readable'
++
++                        logger.warning(message, docname, type='toc', subtype=subtype,
++                                       location=toctree)
++                        self.env.note_reread()
+                 else:
+                     if docname in all_docnames:
+                         all_docnames.remove(docname)
+diff --git a/sphinx/environment/adapters/toctree.py b/sphinx/environment/adapters/toctree.py
+index 9678e3c7c..e85b5cdff 100644
+--- a/sphinx/environment/adapters/toctree.py
++++ b/sphinx/environment/adapters/toctree.py
+@@ -1,6 +1,6 @@
+ """Toctree adapter for sphinx.environment."""
+ 
+-from typing import TYPE_CHECKING, Any, Iterable, List, Optional, cast
++from typing import TYPE_CHECKING, Any, Iterable, List, Optional, Tuple, cast
+ 
+ from docutils import nodes
+ from docutils.nodes import Element, Node
+@@ -77,6 +77,40 @@ class TocTree:
+         included = Matcher(self.env.config.include_patterns)
+         excluded = Matcher(self.env.config.exclude_patterns)
+ 
++        try:
++            std = self.env.get_domain('std')
++        except Exception:
++            std = None
++
++        def _resolve_generated_toctree_reference(ref: str) -> Optional[Tuple[str, str]]:
++            """Resolve a toctree reference to a generated page.
++
++            Generated pages (for example: genindex, search, domain indices like
++            py-modindex) don't have source documents and therefore no entries
++            in env.tocs/env.titles.
++
++            Returns (target_docname, default_title) or None.
++            """
++            if std is None:
++                return None
++            if ref not in std.anonlabels:
++                return None
++
++            target_docname, target_id = std.anonlabels[ref]
++            if target_id:
++                return None
++            if target_docname in self.env.found_docs:
++                return None
++
++            if ref in std.labels:
++                title = std.labels[ref][2]
++            elif target_docname in std.labels:
++                title = std.labels[target_docname][2]
++            else:
++                title = ref
++
++            return target_docname, title
++
+         def _toctree_add_classes(node: Element, depth: int) -> None:
+             """Add 'toctree-l%d' and 'current' classes to the toctree."""
+             for subnode in node.children:
+@@ -147,17 +181,34 @@ class TocTree:
+                                            location=ref, type='toc', subtype='circular')
+                             continue
+                         refdoc = ref
+-                        toc = self.env.tocs[ref].deepcopy()
+-                        maxdepth = self.env.metadata[ref].get('tocdepth', 0)
+-                        if ref not in toctree_ancestors or (prune and maxdepth > 0):
+-                            self._toctree_prune(toc, 2, maxdepth, collapse)
+-                        process_only_nodes(toc, builder.tags)
+-                        if title and toc.children and len(toc.children) == 1:
+-                            child = toc.children[0]
+-                            for refnode in child.findall(nodes.reference):
+-                                if refnode['refuri'] == ref and \
+-                                   not refnode['anchorname']:
+-                                    refnode.children = [nodes.Text(title)]
++                        if ref in self.env.tocs:
++                            toc = self.env.tocs[ref].deepcopy()
++                            maxdepth = self.env.metadata[ref].get('tocdepth', 0)
++                            if ref not in toctree_ancestors or (prune and maxdepth > 0):
++                                self._toctree_prune(toc, 2, maxdepth, collapse)
++                            process_only_nodes(toc, builder.tags)
++                            if title and toc.children and len(toc.children) == 1:
++                                child = toc.children[0]
++                                for refnode in child.findall(nodes.reference):
++                                    if refnode['refuri'] == ref and \
++                                       not refnode['anchorname']:
++                                        refnode.children = [nodes.Text(title)]
++                        else:
++                            generated = _resolve_generated_toctree_reference(ref)
++                            if generated is None:
++                                raise KeyError(ref)
++
++                            target_docname, default_title = generated
++                            if title is None:
++                                title = default_title
++
++                            reference = nodes.reference('', '', internal=True,
++                                                        refuri=target_docname,
++                                                        anchorname='',
++                                                        *[nodes.Text(title)])
++                            para = addnodes.compact_paragraph('', '', reference)
++                            item = nodes.list_item('', para)
++                            toc = nodes.bullet_list('', item)
+                     if not toc.children:
+                         # empty toc means: no titles will show up in the toctree
+                         logger.warning(__('toctree contains reference to document %r that '

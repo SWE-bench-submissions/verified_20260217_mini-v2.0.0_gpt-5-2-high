@@ -1,0 +1,24 @@
+diff --git a/sphinx/util/inspect.py b/sphinx/util/inspect.py
+index a415a7074..3ccc17914 100644
+--- a/sphinx/util/inspect.py
++++ b/sphinx/util/inspect.py
+@@ -432,6 +432,19 @@ def safe_getattr(obj: Any, name: str, *defargs: Any) -> Any:
+ 
+ def object_description(object: Any) -> str:
+     """A repr() implementation that returns text safe to use in reST context."""
++    # Enum members have a useful string form (``EnumClass.member``) but a noisy
++    # repr (``<EnumClass.member: value>``).  For signature rendering, the string
++    # form is much more readable and closer to what users would write in code.
++    #
++    # For IntFlag values with unnamed bits, ``.name`` can be None; represent
++    # those as a constructor call (``EnumClass(value)``).
++    if isinstance(object, enum.Enum):
++        enum_cls_name = object.__class__.__name__
++        if getattr(object, 'name', None):
++            return f"{enum_cls_name}.{object.name}"
++        else:
++            return f"{enum_cls_name}({object_description(object.value)})"
++
+     if isinstance(object, dict):
+         try:
+             sorted_keys = sorted(object)

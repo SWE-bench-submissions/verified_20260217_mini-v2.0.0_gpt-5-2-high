@@ -1,0 +1,24 @@
+diff --git a/sympy/printing/pycode.py b/sympy/printing/pycode.py
+index d06901425..0f4982e82 100644
+--- a/sympy/printing/pycode.py
++++ b/sympy/printing/pycode.py
+@@ -331,6 +331,19 @@ def _print_Float(self, e):
+         args = str(tuple(map(int, e._mpf_)))
+         return '{func}({args})'.format(func=self._module_format('mpmath.mpf'), args=args)
+ 
++    def _print_Rational(self, e):
++        """Print Rational using mpmath.mpf to avoid float evaluation.
++
++        In Python 3, a literal like ``232/3`` is evaluated as a binary
++        floating-point number, which can reduce precision when the generated
++        function is used with mpmath at higher working precision.
++        """
++        p, q = int(e.p), int(e.q)
++        mpf = self._module_format('mpmath.mpf')
++        if q == 1:
++            return '{0}({1})'.format(mpf, p)
++        return '({0}({1})/{2})'.format(mpf, p, q)
++
+ 
+     def _print_uppergamma(self, e):
+         return "{0}({1}, {2}, {3})".format(

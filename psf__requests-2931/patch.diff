@@ -1,0 +1,169 @@
+diff --git a/requests/cookies.py b/requests/cookies.py
+index d61ec2d..a9e911c 100644
+--- a/requests/cookies.py
++++ b/requests/cookies.py
+@@ -9,6 +9,11 @@ requests.utils imports from here, so be careful with imports.
+ import copy
+ import time
+ import collections
++
++try:
++    from collections.abc import MutableMapping
++except ImportError:  # pragma: no cover
++    from collections import MutableMapping
+ from .compat import cookielib, urlparse, urlunparse, Morsel
+ 
+ try:
+@@ -160,7 +165,7 @@ class CookieConflictError(RuntimeError):
+     Use .get and .set and include domain and path args in order to be more specific."""
+ 
+ 
+-class RequestsCookieJar(cookielib.CookieJar, collections.MutableMapping):
++class RequestsCookieJar(cookielib.CookieJar, MutableMapping):
+     """Compatibility class; is a cookielib.CookieJar, but exposes a dict
+     interface.
+ 
+diff --git a/requests/models.py b/requests/models.py
+index 9c624d3..9fdb7d3 100644
+--- a/requests/models.py
++++ b/requests/models.py
+@@ -7,7 +7,6 @@ requests.models
+ This module contains the primary objects that power Requests.
+ """
+ 
+-import collections
+ import datetime
+ 
+ from io import BytesIO, UnsupportedOperation
+@@ -80,7 +79,12 @@ class RequestEncodingMixin(object):
+         if parameters are supplied as a dict.
+         """
+ 
+-        if isinstance(data, (str, bytes)):
++        # When users provide a raw bytes payload, do not attempt to
++        # decode it into a native string. This allows arbitrary binary request
++        # bodies on Python 3 (e.g. UTF-8 encoded bytes).
++        if isinstance(data, (bytes, bytearray)):
++            return data
++        if isinstance(data, str):
+             return to_native_string(data)
+         elif hasattr(data, 'read'):
+             return data
+@@ -165,10 +169,10 @@ class RequestHooksMixin(object):
+         if event not in self.hooks:
+             raise ValueError('Unsupported event specified, with event name "%s"' % (event))
+ 
+-        if isinstance(hook, collections.Callable):
++        if callable(hook):
+             self.hooks[event].append(hook)
+         elif hasattr(hook, '__iter__'):
+-            self.hooks[event].extend(h for h in hook if isinstance(h, collections.Callable))
++            self.hooks[event].extend(h for h in hook if callable(h))
+ 
+     def deregister_hook(self, event, hook):
+         """Deregister a previously registered hook.
+@@ -420,7 +424,7 @@ class PreparedRequest(RequestEncodingMixin, RequestHooksMixin):
+ 
+         is_stream = all([
+             hasattr(data, '__iter__'),
+-            not isinstance(data, (basestring, list, tuple, dict))
++            not isinstance(data, (basestring, list, tuple, dict, bytearray))
+         ])
+ 
+         try:
+@@ -445,7 +449,10 @@ class PreparedRequest(RequestEncodingMixin, RequestHooksMixin):
+             else:
+                 if data:
+                     body = self._encode_params(data)
+-                    if isinstance(data, basestring) or hasattr(data, 'read'):
++                    # If the user provided a raw string/bytes (or bytearray) or
++                    # file-like object, we assume they are managing the body
++                    # themselves and do not set an explicit form content-type.
++                    if isinstance(data, (basestring, bytearray)) or hasattr(data, 'read'):
+                         content_type = None
+                     else:
+                         content_type = 'application/x-www-form-urlencoded'
+diff --git a/requests/packages/urllib3/_collections.py b/requests/packages/urllib3/_collections.py
+index 67f3ce9..922d1f7 100644
+--- a/requests/packages/urllib3/_collections.py
++++ b/requests/packages/urllib3/_collections.py
+@@ -1,5 +1,8 @@
+ from __future__ import absolute_import
+-from collections import Mapping, MutableMapping
++try:
++    from collections.abc import Mapping, MutableMapping
++except ImportError:  # pragma: no cover
++    from collections import Mapping, MutableMapping
+ try:
+     from threading import RLock
+ except ImportError:  # Platform-specific: No threads available
+diff --git a/requests/sessions.py b/requests/sessions.py
+index 9eaa36a..8565c34 100644
+--- a/requests/sessions.py
++++ b/requests/sessions.py
+@@ -9,7 +9,10 @@ requests (cookies, auth, proxies).
+ 
+ """
+ import os
+-from collections import Mapping
++try:
++    from collections.abc import Mapping
++except ImportError:  # pragma: no cover
++    from collections import Mapping
+ from datetime import datetime
+ 
+ from .auth import _basic_auth_str
+diff --git a/requests/structures.py b/requests/structures.py
+index 3e5f2fa..067286a 100644
+--- a/requests/structures.py
++++ b/requests/structures.py
+@@ -8,10 +8,13 @@ Data structures that power Requests.
+ 
+ """
+ 
+-import collections
++try:
++    from collections.abc import MutableMapping, Mapping
++except ImportError:  # pragma: no cover
++    from collections import MutableMapping, Mapping
+ 
+ 
+-class CaseInsensitiveDict(collections.MutableMapping):
++class CaseInsensitiveDict(MutableMapping):
+     """
+     A case-insensitive ``dict``-like object.
+ 
+@@ -71,7 +74,7 @@ class CaseInsensitiveDict(collections.MutableMapping):
+         )
+ 
+     def __eq__(self, other):
+-        if isinstance(other, collections.Mapping):
++        if isinstance(other, Mapping):
+             other = CaseInsensitiveDict(other)
+         else:
+             return NotImplemented
+diff --git a/requests/utils.py b/requests/utils.py
+index 132cd2b..bee64eb 100644
+--- a/requests/utils.py
++++ b/requests/utils.py
+@@ -12,6 +12,11 @@ that are also useful for external consumption.
+ import cgi
+ import codecs
+ import collections
++
++try:
++    from collections.abc import Mapping
++except ImportError:  # pragma: no cover
++    from collections import Mapping
+ import io
+ import os
+ import platform
+@@ -185,7 +190,7 @@ def to_key_val_list(value):
+     if isinstance(value, (str, bytes, bool, int)):
+         raise ValueError('cannot encode objects that are not 2-tuples')
+ 
+-    if isinstance(value, collections.Mapping):
++    if isinstance(value, Mapping):
+         value = value.items()
+ 
+     return list(value)

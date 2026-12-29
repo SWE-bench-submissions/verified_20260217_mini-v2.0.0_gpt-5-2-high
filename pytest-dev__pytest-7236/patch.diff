@@ -1,0 +1,40 @@
+diff --git a/src/_pytest/unittest.py b/src/_pytest/unittest.py
+index 773f545af..58a67ae7c 100644
+--- a/src/_pytest/unittest.py
++++ b/src/_pytest/unittest.py
+@@ -115,6 +115,9 @@ class TestCaseFunction(Function):
+     def setup(self):
+         # a bound method to be called during teardown() if set (see 'runtest()')
+         self._explicit_tearDown = None
++        # indicates whether unittest itself attempted to call tearDown(); it won't
++        # do so for skipped tests or if setUp() fails
++        self._unittest_tearDown_called = None
+         self._testcase = self.parent.obj(self.name)
+         self._obj = getattr(self._testcase, self.name)
+         if hasattr(self, "_request"):
+@@ -122,8 +125,10 @@ class TestCaseFunction(Function):
+ 
+     def teardown(self):
+         if self._explicit_tearDown is not None:
+-            self._explicit_tearDown()
++            if self._unittest_tearDown_called:
++                self._explicit_tearDown()
+             self._explicit_tearDown = None
++            self._unittest_tearDown_called = None
+         self._testcase = None
+         self._obj = None
+ 
+@@ -222,7 +227,12 @@ class TestCaseFunction(Function):
+             # when absolutely needed
+             if self.config.getoption("usepdb"):
+                 self._explicit_tearDown = self._testcase.tearDown
+-                setattr(self._testcase, "tearDown", lambda *args: None)
++                self._unittest_tearDown_called = False
++
++                def _nop(*args, **kwargs):
++                    self._unittest_tearDown_called = True
++
++                setattr(self._testcase, "tearDown", _nop)
+ 
+             # we need to update the actual bound method with self.obj, because
+             # wrap_pytest_function_for_tracing replaces self.obj by a wrapper

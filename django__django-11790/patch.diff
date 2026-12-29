@@ -1,0 +1,32 @@
+diff --git a/django/contrib/auth/forms.py b/django/contrib/auth/forms.py
+index a0cfed0995..7710d9a444 100644
+--- a/django/contrib/auth/forms.py
++++ b/django/contrib/auth/forms.py
+@@ -10,6 +10,7 @@ from django.contrib.auth.hashers import (
+ from django.contrib.auth.models import User
+ from django.contrib.auth.tokens import default_token_generator
+ from django.contrib.sites.shortcuts import get_current_site
++from django.core import validators
+ from django.core.mail import EmailMultiAlternatives
+ from django.template import loader
+ from django.utils.encoding import force_bytes
+@@ -191,7 +192,18 @@ class AuthenticationForm(forms.Form):
+ 
+         # Set the max length and label for the "username" field.
+         self.username_field = UserModel._meta.get_field(UserModel.USERNAME_FIELD)
+-        self.fields['username'].max_length = self.username_field.max_length or 254
++        username_field = self.fields['username']
++        if isinstance(username_field, forms.CharField) and username_field.max_length is None:
++            username_field.max_length = self.username_field.max_length or 254
++            # Since max_length is set after the field is instantiated, update
++            # the validators and widget attributes that depend on it.
++            max_length = int(username_field.max_length)
++            if not any(
++                isinstance(validator, validators.MaxLengthValidator)
++                for validator in username_field.validators
++            ):
++                username_field.validators.append(validators.MaxLengthValidator(max_length))
++            username_field.widget.attrs.update(username_field.widget_attrs(username_field.widget))
+         if self.fields['username'].label is None:
+             self.fields['username'].label = capfirst(self.username_field.verbose_name)
+ 

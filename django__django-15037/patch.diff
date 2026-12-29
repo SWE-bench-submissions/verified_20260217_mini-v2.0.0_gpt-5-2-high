@@ -1,0 +1,124 @@
+diff --git a/django/core/management/commands/inspectdb.py b/django/core/management/commands/inspectdb.py
+index f9b4bfb477..3d488ca58f 100644
+--- a/django/core/management/commands/inspectdb.py
++++ b/django/core/management/commands/inspectdb.py
+@@ -57,6 +57,7 @@ class Command(BaseCommand):
+             yield 'from %s import models' % self.db_module
+             known_models = []
+             table_info = connection.introspection.get_table_list(cursor)
++            table_type_map = {info.name: info.type for info in table_info}
+ 
+             # Determine types of tables and/or views to be introspected.
+             types = {'t'}
+@@ -65,10 +66,16 @@ class Command(BaseCommand):
+             if options['include_views']:
+                 types.add('v')
+ 
+-            for table_name in (options['table'] or sorted(info.name for info in table_info if info.type in types)):
+-                if table_name_filter is not None and callable(table_name_filter):
+-                    if not table_name_filter(table_name):
+-                        continue
++            table_names = options['table'] or sorted(info.name for info in table_info if info.type in types)
++            if table_name_filter is not None and callable(table_name_filter):
++                table_names = [name for name in table_names if table_name_filter(name)]
++
++            # Introspect all tables up-front. This allows generating ForeignKey()
++            # definitions with to_field=... when a foreign key references a
++            # non-primary key unique column.
++            table_data = {}
++            primary_key_columns = {}
++            for table_name in table_names:
+                 try:
+                     try:
+                         relations = connection.introspection.get_relations(cursor, table_name)
+@@ -85,10 +92,51 @@ class Command(BaseCommand):
+                     ]
+                     table_description = connection.introspection.get_table_description(cursor, table_name)
+                 except Exception as e:
++                    table_data[table_name] = {'error': e}
++                    continue
++
++                primary_key_columns[table_name] = primary_key_column
++
++                used_column_names = []
++                column_to_field_name = {}
++                for row in table_description:
++                    column_name = row.name
++                    is_relation = column_name in relations
++                    att_name, _, _ = self.normalize_col_name(
++                        column_name, used_column_names, is_relation)
++                    used_column_names.append(att_name)
++                    column_to_field_name[column_name] = att_name
++
++                table_data[table_name] = {
++                    'relations': relations,
++                    'constraints': constraints,
++                    'primary_key_column': primary_key_column,
++                    'unique_columns': unique_columns,
++                    'table_description': table_description,
++                    'column_to_field_name': column_to_field_name,
++                }
++
++            def get_primary_key_column(table_name):
++                if table_name not in primary_key_columns:
++                    try:
++                        primary_key_columns[table_name] = connection.introspection.get_primary_key_column(
++                            cursor, table_name)
++                    except Exception:
++                        primary_key_columns[table_name] = None
++                return primary_key_columns[table_name]
++
++            for table_name in table_names:
++                if table_name not in table_data or 'error' in table_data[table_name]:
+                     yield "# Unable to inspect table '%s'" % table_name
+-                    yield "# The error was: %s" % e
++                    yield "# The error was: %s" % table_data.get(table_name, {}).get('error')
+                     continue
+ 
++                relations = table_data[table_name]['relations']
++                constraints = table_data[table_name]['constraints']
++                primary_key_column = table_data[table_name]['primary_key_column']
++                unique_columns = table_data[table_name]['unique_columns']
++                table_description = table_data[table_name]['table_description']
++
+                 yield ''
+                 yield ''
+                 yield 'class %s(models.Model):' % table2model(table_name)
+@@ -120,14 +168,24 @@ class Command(BaseCommand):
+                             rel_type = 'OneToOneField'
+                         else:
+                             rel_type = 'ForeignKey'
++
++                        to_column, to_table = relations[column_name]
+                         rel_to = (
+-                            "self" if relations[column_name][1] == table_name
+-                            else table2model(relations[column_name][1])
++                            "self" if to_table == table_name
++                            else table2model(to_table)
+                         )
+                         if rel_to in known_models:
+                             field_type = '%s(%s' % (rel_type, rel_to)
+                         else:
+                             field_type = "%s('%s'" % (rel_type, rel_to)
++
++                        # Add to_field when a foreign key references a non-primary
++                        # key column in the related table.
++                        related_pk_column = get_primary_key_column(to_table)
++                        if to_column and related_pk_column and to_column != related_pk_column:
++                            to_table_fields = table_data.get(to_table, {}).get('column_to_field_name', {})
++                            to_field = to_table_fields.get(to_column, to_column)
++                            extra_params['to_field'] = to_field
+                     else:
+                         # Calling `get_field_type` to get the field type string and any
+                         # additional parameters and notes.
+@@ -168,8 +226,8 @@ class Command(BaseCommand):
+                     if comment_notes:
+                         field_desc += '  # ' + ' '.join(comment_notes)
+                     yield '    %s' % field_desc
+-                is_view = any(info.name == table_name and info.type == 'v' for info in table_info)
+-                is_partition = any(info.name == table_name and info.type == 'p' for info in table_info)
++                is_view = table_type_map.get(table_name) == 'v'
++                is_partition = table_type_map.get(table_name) == 'p'
+                 yield from self.get_meta(table_name, constraints, column_to_field_name, is_view, is_partition)
+ 
+     def normalize_col_name(self, col_name, used_column_names, is_relation):

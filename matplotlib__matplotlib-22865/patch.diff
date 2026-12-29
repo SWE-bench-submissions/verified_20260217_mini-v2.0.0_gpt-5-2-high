@@ -1,0 +1,30 @@
+diff --git a/lib/matplotlib/colorbar.py b/lib/matplotlib/colorbar.py
+index c59b0ac815..36f1bb29fa 100644
+--- a/lib/matplotlib/colorbar.py
++++ b/lib/matplotlib/colorbar.py
+@@ -651,8 +651,23 @@ class Colorbar:
+             if not self.drawedges:
+                 if len(self._y) >= self.n_rasterize:
+                     self.solids.set_rasterized(True)
+-        self.dividers.set_segments(
+-            np.dstack([X, Y])[1:-1] if self.drawedges else [])
++        if self.drawedges:
++            segments = np.dstack([X, Y])
++            # Don't draw the outermost boundaries (covered by the outline),
++            # except when using extend patches: the outline does not include
++            # the straight boundary line separating the extend patch from the
++            # main colorbar.
++            dividers = segments[1:-1]
++            inverted = self._long_axis().get_inverted()
++            if self._extend_lower():
++                idx = -1 if inverted else 0
++                dividers = np.concatenate([segments[[idx]], dividers])
++            if self._extend_upper():
++                idx = 0 if inverted else -1
++                dividers = np.concatenate([dividers, segments[[idx]]])
++            self.dividers.set_segments(dividers)
++        else:
++            self.dividers.set_segments([])
+ 
+     def _add_solids_patches(self, X, Y, C, mappable):
+         hatches = mappable.hatches * len(C)  # Have enough hatches.

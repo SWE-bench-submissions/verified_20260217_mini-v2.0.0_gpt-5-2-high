@@ -1,0 +1,80 @@
+diff --git a/sphinx/ext/autodoc/typehints.py b/sphinx/ext/autodoc/typehints.py
+index 70cbc3ba1..7dc4caba3 100644
+--- a/sphinx/ext/autodoc/typehints.py
++++ b/sphinx/ext/autodoc/typehints.py
+@@ -27,7 +27,15 @@ def record_typehints(app: Sphinx, objtype: str, name: str, obj: Any,
+         if callable(obj):
+             annotations = app.env.temp_data.setdefault('annotations', {})
+             annotation = annotations.setdefault(name, OrderedDict())
+-            sig = inspect.signature(obj)
++            # NOTE: ``autodoc_type_aliases`` needs to be taken into account here.
++            # The recorded annotations will later be merged into field lists when
++            # ``autodoc_typehints = 'description'``.
++            #
++            # Without passing ``type_aliases``, ``sphinx.util.inspect.signature()``
++            # resolves annotations via ``typing.get_type_hints()`` and loses any
++            # user-configured aliases (e.g. turning ``JSONObject`` into
++            # ``Dict[str, Any]``).
++            sig = inspect.signature(obj, type_aliases=app.config.autodoc_type_aliases)
+             for param in sig.parameters.values():
+                 if param.annotation is not param.empty:
+                     annotation[param.name] = typing.stringify(param.annotation)
+diff --git a/sphinx/util/inspect.py b/sphinx/util/inspect.py
+index c7375aa57..f6c012b72 100644
+--- a/sphinx/util/inspect.py
++++ b/sphinx/util/inspect.py
+@@ -503,18 +503,48 @@ def signature(subject: Callable, bound_method: bool = False, follow_wrapped: boo
+         else:
+             raise
+ 
++    # Keep the original annotations for applying ``type_aliases`` later.
++    #
++    # ``autodoc_type_aliases`` (passed as ``type_aliases``) is intended to keep
++    # user-defined type aliases from being expanded/evaluated in the generated
++    # documentation (PEP 563).  Since ``typing.get_type_hints()`` behavior has
++    # varied across Python versions, we apply aliases based on the original
++    # (string) annotations.
++    original_annotations = {p.name: p.annotation for p in parameters}
++    original_return_annotation = return_annotation
++
+     try:
+         # Resolve annotations using ``get_type_hints()`` and type_aliases.
+         annotations = typing.get_type_hints(subject, None, type_aliases)
+-        for i, param in enumerate(parameters):
+-            if param.name in annotations:
+-                parameters[i] = param.replace(annotation=annotations[param.name])
+-        if 'return' in annotations:
+-            return_annotation = annotations['return']
+     except Exception:
+         # ``get_type_hints()`` does not support some kind of objects like partial,
+         # ForwardRef and so on.
+-        pass
++        annotations = {}
++        if type_aliases:
++            # Retry without ``type_aliases`` to at least resolve non-aliased
++            # annotations.
++            try:
++                annotations = typing.get_type_hints(subject)
++            except Exception:
++                pass
++
++    for i, param in enumerate(parameters):
++        if param.name in annotations:
++            parameters[i] = param.replace(annotation=annotations[param.name])
++
++    if 'return' in annotations:
++        return_annotation = annotations['return']
++
++    if type_aliases:
++        for i, param in enumerate(parameters):
++            original = original_annotations.get(param.name)
++            if isinstance(original, str) and original in type_aliases:
++                param = parameters[i]
++                parameters[i] = param.replace(annotation=type_aliases[original])
++
++        if (isinstance(original_return_annotation, str) and
++                original_return_annotation in type_aliases):
++            return_annotation = type_aliases[original_return_annotation]
+ 
+     if bound_method:
+         if inspect.ismethod(subject):

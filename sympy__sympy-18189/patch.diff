@@ -1,0 +1,57 @@
+diff --git a/sympy/solvers/diophantine.py b/sympy/solvers/diophantine.py
+index 6092e35dab..54264ba1e5 100644
+--- a/sympy/solvers/diophantine.py
++++ b/sympy/solvers/diophantine.py
+@@ -174,22 +174,36 @@ def diophantine(eq, param=symbols("t", integer=True), syms=None,
+     try:
+         var = list(eq.expand(force=True).free_symbols)
+         var.sort(key=default_sort_key)
+-        if syms:
++        # If `syms` is given then the final solution tuples will be
++        # returned in that order. Internally we solve using the default
++        # sorted order for stability.
++        reorder = None
++        if syms is not None:
+             if not is_sequence(syms):
+                 raise TypeError(
+                     'syms should be given as a sequence, e.g. a list')
+-            syms = [i for i in syms if i in var]
+-            if syms != var:
+-                dict_sym_index = dict(zip(syms, range(len(syms))))
+-                return {tuple([t[dict_sym_index[i]] for i in var])
+-                            for t in diophantine(eq, param)}
++            # Keep only symbols that appear in the equation, preserve the
++            # user-given order and remove duplicates. Any remaining symbols
++            # are appended in the default order.
++            _syms = []
++            for s in syms:
++                if s in var and s not in _syms:
++                    _syms.append(s)
++            _syms.extend([s for s in var if s not in _syms])
++            if _syms != var:
++                var_index = dict(zip(var, range(len(var))))
++                reorder = tuple(var_index[s] for s in _syms)
++            syms = _syms
+         n, d = eq.as_numer_denom()
+         if n.is_number:
+             return set()
+         if not d.is_number:
+             dsol = diophantine(d)
+             good = diophantine(n) - dsol
+-            return {s for s in good if _mexpand(d.subs(zip(var, s)))}
++            good = {s for s in good if _mexpand(d.subs(zip(var, s)))}
++            if reorder is not None:
++                good = {tuple(s[i] for i in reorder) for s in good}
++            return good
+         else:
+             eq = n
+         eq = factor_terms(eq)
+@@ -348,6 +362,8 @@ def diophantine(eq, param=symbols("t", integer=True), syms=None,
+                 final_soln.add(sol)
+         else:
+                 final_soln.add(sol)
++    if reorder is not None:
++        final_soln = {tuple(s[i] for i in reorder) for s in final_soln}
+     return final_soln
+ 
+ 

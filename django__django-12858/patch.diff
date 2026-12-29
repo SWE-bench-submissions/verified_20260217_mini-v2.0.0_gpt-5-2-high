@@ -1,0 +1,131 @@
+diff --git a/django/db/models/base.py b/django/db/models/base.py
+index 6c9e9d3707..6aeda5abb0 100644
+--- a/django/db/models/base.py
++++ b/django/db/models/base.py
+@@ -1747,7 +1747,14 @@ class Model(metaclass=ModelBase):
+                     else:
+                         _cls = None
+                 except (FieldDoesNotExist, AttributeError):
+-                    if fld is None or fld.get_transform(part) is None:
++                    invalid_ordering = False
++                    if fld is None:
++                        invalid_ordering = True
++                    elif fld.get_transform(part) is None:
++                        lookup = fld.get_lookup(part)
++                        if not (lookup and getattr(lookup, 'can_use_as_transform', False)):
++                            invalid_ordering = True
++                    if invalid_ordering:
+                         errors.append(
+                             checks.Error(
+                                 "'ordering' refers to the nonexistent field, "
+diff --git a/django/db/models/expressions.py b/django/db/models/expressions.py
+index 8d37c457ce..2bd5128e03 100644
+--- a/django/db/models/expressions.py
++++ b/django/db/models/expressions.py
+@@ -870,6 +870,34 @@ class ExpressionWrapper(Expression):
+         return "{}({})".format(self.__class__.__name__, self.expression)
+ 
+ 
++class LookupExpression(Expression):
++    """
++    Wrap a Lookup class so it can be used where an Expression is required
++    (e.g. in ORDER BY clauses).
++
++    The lookup must define a fixed RHS value (e.g. `IsNull` uses `True`) via
++    `default_rhs` and opt-in by setting `can_use_as_transform=True`.
++    """
++
++    def __init__(self, lhs, lookup_class, rhs, output_field=None):
++        if output_field is None:
++            output_field = fields.BooleanField()
++        super().__init__(output_field=output_field)
++        self.lhs = lhs
++        self.lookup_class = lookup_class
++        self.rhs = rhs
++
++    def get_source_expressions(self):
++        return [self.lhs]
++
++    def set_source_expressions(self, exprs):
++        self.lhs = exprs[0]
++
++    def as_sql(self, compiler, connection):
++        lookup = self.lookup_class(self.lhs, self.rhs)
++        return lookup.as_sql(compiler, connection)
++
++
+ class When(Expression):
+     template = 'WHEN %(condition)s THEN %(result)s'
+     # This isn't a complete conditional expression, must be used in Case().
+diff --git a/django/db/models/lookups.py b/django/db/models/lookups.py
+index d32c891284..8fc032c64d 100644
+--- a/django/db/models/lookups.py
++++ b/django/db/models/lookups.py
+@@ -19,6 +19,12 @@ class Lookup:
+     prepare_rhs = True
+     can_use_none_as_rhs = False
+ 
++    # Allow some lookups to be used without an explicit RHS in contexts
++    # that only accept expressions (e.g. QuerySet.order_by()) by opting-in
++    # and providing a fixed RHS value.
++    can_use_as_transform = False
++    default_rhs = None
++
+     def __init__(self, lhs, rhs):
+         self.lhs, self.rhs = lhs, rhs
+         self.rhs = self.get_prep_lookup()
+@@ -489,6 +495,9 @@ class IsNull(BuiltinLookup):
+     lookup_name = 'isnull'
+     prepare_rhs = False
+ 
++    can_use_as_transform = True
++    default_rhs = True
++
+     def as_sql(self, compiler, connection):
+         if not isinstance(self.rhs, bool):
+             # When the deprecation ends, replace with:
+diff --git a/django/db/models/sql/query.py b/django/db/models/sql/query.py
+index bb230647eb..62e544bd6e 100644
+--- a/django/db/models/sql/query.py
++++ b/django/db/models/sql/query.py
+@@ -23,7 +23,7 @@ from django.core.exceptions import (
+ from django.db import DEFAULT_DB_ALIAS, NotSupportedError, connections
+ from django.db.models.aggregates import Count
+ from django.db.models.constants import LOOKUP_SEP
+-from django.db.models.expressions import BaseExpression, Col, F, OuterRef, Ref
++from django.db.models.expressions import BaseExpression, Col, F, LookupExpression, OuterRef, Ref
+ from django.db.models.fields import Field
+ from django.db.models.fields.related_lookups import MultiColSource
+ from django.db.models.lookups import Lookup
+@@ -1185,17 +1185,21 @@ class Query(BaseExpression):
+         transform_class = lhs.get_transform(name)
+         if transform_class:
+             return transform_class(lhs)
++
++        lookup_class = lhs.get_lookup(name)
++        if lookup_class and getattr(lookup_class, 'can_use_as_transform', False):
++            return LookupExpression(lhs, lookup_class, getattr(lookup_class, 'default_rhs', None))
++
++        output_field = lhs.output_field.__class__
++        suggested_lookups = difflib.get_close_matches(name, output_field.get_lookups())
++        if suggested_lookups:
++            suggestion = ', perhaps you meant %s?' % ' or '.join(suggested_lookups)
+         else:
+-            output_field = lhs.output_field.__class__
+-            suggested_lookups = difflib.get_close_matches(name, output_field.get_lookups())
+-            if suggested_lookups:
+-                suggestion = ', perhaps you meant %s?' % ' or '.join(suggested_lookups)
+-            else:
+-                suggestion = '.'
+-            raise FieldError(
+-                "Unsupported lookup '%s' for %s or join on the field not "
+-                "permitted%s" % (name, output_field.__name__, suggestion)
+-            )
++            suggestion = '.'
++        raise FieldError(
++            "Unsupported lookup '%s' for %s or join on the field not "
++            "permitted%s" % (name, output_field.__name__, suggestion)
++        )
+ 
+     def build_filter(self, filter_expr, branch_negated=False, current_negated=False,
+                      can_reuse=None, allow_joins=True, split_subq=True,

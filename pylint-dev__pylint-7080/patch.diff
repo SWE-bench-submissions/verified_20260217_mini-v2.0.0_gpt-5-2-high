@@ -1,0 +1,155 @@
+diff --git a/pylint/lint/expand_modules.py b/pylint/lint/expand_modules.py
+index 5cacc037..e1f46054 100644
+--- a/pylint/lint/expand_modules.py
++++ b/pylint/lint/expand_modules.py
+@@ -79,6 +79,22 @@ def expand_modules(
+             something, ignore_list, ignore_list_re, ignore_list_paths_re
+         ):
+             continue
++        if os.path.isdir(something):
++            base_dir = something.rstrip("/\\")
++            posix_dir = base_dir.replace("\\", "/") + "/"
++            windows_dir = base_dir.replace("/", "\\") + "\\"
++            if _is_ignored_file(
++                posix_dir,
++                ignore_list,
++                ignore_list_re,
++                ignore_list_paths_re,
++            ) or _is_ignored_file(
++                windows_dir,
++                ignore_list,
++                ignore_list_re,
++                ignore_list_paths_re,
++            ):
++                continue
+         module_path = get_python_path(something)
+         additional_search_path = [".", module_path] + path
+         if os.path.exists(something):
+@@ -121,15 +137,27 @@ def expand_modules(
+             is_namespace = modutils.is_namespace(spec)
+             is_directory = modutils.is_directory(spec)
+         if not is_namespace:
+-            result.append(
+-                {
+-                    "path": filepath,
+-                    "name": modname,
+-                    "isarg": True,
+-                    "basepath": filepath,
+-                    "basename": modname,
+-                }
+-            )
++            # When given a directory, we resolve it to an ``__init__.py`` file.
++            # Apply ignore patterns to that resolved path as well.
++            if not (
++                os.path.basename(filepath) == "__init__.py"
++                and os.path.isfile(filepath)
++                and _is_ignored_file(
++                    filepath,
++                    ignore_list,
++                    ignore_list_re,
++                    ignore_list_paths_re,
++                )
++            ):
++                result.append(
++                    {
++                        "path": filepath,
++                        "name": modname,
++                        "isarg": True,
++                        "basepath": filepath,
++                        "basename": modname,
++                    }
++                )
+         has_init = (
+             not (modname.endswith(".__init__") or modname == "__init__")
+             and os.path.basename(filepath) == "__init__.py"
+diff --git a/pylint/lint/pylinter.py b/pylint/lint/pylinter.py
+index e2bbf061..40b0c7e9 100644
+--- a/pylint/lint/pylinter.py
++++ b/pylint/lint/pylinter.py
+@@ -587,6 +587,46 @@ class PyLinter(
+ 
+         Returns iterator of paths to discovered modules and packages.
+         """
++
++        def _is_ignored(path: str, *, is_dir: bool = False) -> bool:
++            """Return True if *path* should be ignored by the linter configuration.
++
++            When doing recursive discovery, *path* can point to a directory from
++            os.walk(), which never includes a trailing path separator.
++            Configurations such as ``^src/gen/.*$`` are commonly used to ignore a
++            whole directory subtree, but those patterns won't match ``src/gen``
++            unless we also try with a trailing separator.
++
++            We try both a POSIX and a Windows variant to be resilient to mixed
++            separators in user input.
++            """
++
++            if _is_ignored_file(
++                path,
++                self.config.ignore,
++                self.config.ignore_patterns,
++                self.config.ignore_paths,
++            ):
++                return True
++
++            if is_dir:
++                base_dir = path.rstrip("/\\")
++                posix_dir = base_dir.replace("\\", "/") + "/"
++                windows_dir = base_dir.replace("/", "\\") + "\\"
++                return _is_ignored_file(
++                    posix_dir,
++                    self.config.ignore,
++                    self.config.ignore_patterns,
++                    self.config.ignore_paths,
++                ) or _is_ignored_file(
++                    windows_dir,
++                    self.config.ignore,
++                    self.config.ignore_patterns,
++                    self.config.ignore_paths,
++                )
++
++            return False
++
+         for something in files_or_modules:
+             if os.path.isdir(something) and not os.path.isfile(
+                 os.path.join(something, "__init__.py")
+@@ -597,24 +637,28 @@ class PyLinter(
+                         # Skip subtree of already discovered package.
+                         continue
+ 
+-                    if _is_ignored_file(
+-                        root,
+-                        self.config.ignore,
+-                        self.config.ignore_patterns,
+-                        self.config.ignore_paths,
+-                    ):
++                    if _is_ignored(root, is_dir=True):
+                         skip_subtrees.append(root)
+                         continue
+ 
+                     if "__init__.py" in files:
++                        # For packages we yield the directory, which will later
++                        # be expanded into an ``__init__.py`` and submodules.
++                        # If the ``__init__.py`` matches ignore-paths, we should
++                        # ignore the package as a whole.
++                        if _is_ignored(os.path.join(root, "__init__.py")):
++                            skip_subtrees.append(root)
++                            continue
+                         skip_subtrees.append(root)
+                         yield root
+                     else:
+-                        yield from (
+-                            os.path.join(root, file)
+-                            for file in files
+-                            if file.endswith(".py")
+-                        )
++                        for file in files:
++                            if not file.endswith(".py"):
++                                continue
++                            filepath = os.path.join(root, file)
++                            if _is_ignored(filepath):
++                                continue
++                            yield filepath
+             else:
+                 yield something
+ 

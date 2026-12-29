@@ -1,0 +1,110 @@
+diff --git a/django/db/models/sql/query.py b/django/db/models/sql/query.py
+index 13a6809dd8..049a537824 100644
+--- a/django/db/models/sql/query.py
++++ b/django/db/models/sql/query.py
+@@ -28,6 +28,7 @@ from django.db.models.expressions import (
+     Ref,
+     ResolvedOuterRef,
+     Value,
++    Window,
+ )
+ from django.db.models.fields import Field
+ from django.db.models.fields.related_lookups import MultiColSource
+@@ -403,6 +404,20 @@ class Query(BaseExpression):
+         # Store annotation mask prior to temporarily adding aggregations for
+         # resolving purpose to facilitate their subsequent removal.
+         refs_subquery = False
++        refs_window = False
++        contains_window = False
++
++        def aggregate_contains_window_expression(expression):
++            if expression is None or isinstance(expression, Ref):
++                return False
++            if isinstance(expression, Window):
++                return True
++            if hasattr(expression, "get_source_expressions"):
++                return any(
++                    aggregate_contains_window_expression(expr)
++                    for expr in expression.get_source_expressions()
++                )
++            return False
+         replacements = {}
+         annotation_select_mask = self.annotation_select_mask
+         for alias, aggregate_expr in aggregate_exprs.items():
+@@ -415,10 +430,15 @@ class Query(BaseExpression):
+             # Temporarily add aggregate to annotations to allow remaining
+             # members of `aggregates` to resolve against each others.
+             self.append_annotation_mask([alias])
++            refs = aggregate.get_refs()
+             refs_subquery |= any(
+-                getattr(self.annotations[ref], "subquery", False)
+-                for ref in aggregate.get_refs()
++                getattr(self.annotations.get(ref), "subquery", False) for ref in refs
++            )
++            refs_window |= any(
++                getattr(self.annotations.get(ref), "contains_over_clause", False)
++                for ref in refs
+             )
++            contains_window |= aggregate_contains_window_expression(aggregate)
+             aggregate = aggregate.replace_expressions(replacements)
+             self.annotations[alias] = aggregate
+             replacements[Ref(alias, aggregate)] = aggregate
+@@ -451,6 +471,8 @@ class Query(BaseExpression):
+             or self.is_sliced
+             or has_existing_aggregation
+             or refs_subquery
++            or refs_window
++            or contains_window
+             or qualify
+             or self.distinct
+             or self.combinator
+@@ -496,6 +518,49 @@ class Query(BaseExpression):
+             # inner query. It is achieved by retrieving all column references
+             # by the aggregates, explicitly selecting them in the inner query,
+             # and making sure the aggregates are repointed to them.
++
++            window_exprs = []
++
++            def collect_window_expressions(expression):
++                """Collect window expressions from the expression tree.
++
++                Window expressions cannot be nested inside aggregate functions
++                on some backends (e.g. PostgreSQL), so they must be computed in
++                the inner query and referenced from the outer aggregation.
++
++                Refs are treated as leaves as they compile to the referenced
++                column alias and don't expand to their source expression.
++                """
++
++                if expression is None or isinstance(expression, Ref):
++                    return
++                if isinstance(expression, Window):
++                    window_exprs.append(expression)
++                    return
++                if hasattr(expression, "get_source_expressions"):
++                    for expr in expression.get_source_expressions():
++                        collect_window_expressions(expr)
++
++            for aggregate in aggregates.values():
++                collect_window_expressions(aggregate)
++
++            if window_exprs:
++                window_replacements = {}
++                win_index = 1
++                for window_expr in window_exprs:
++                    while True:
++                        win_alias = f"__win{win_index}"
++                        win_index += 1
++                        if win_alias not in inner_query.annotations:
++                            break
++                    inner_query.annotations[win_alias] = window_expr
++                    inner_query.append_annotation_mask([win_alias])
++                    window_replacements[window_expr] = Ref(win_alias, window_expr)
++                aggregates = {
++                    alias: aggregate.replace_expressions(window_replacements)
++                    for alias, aggregate in aggregates.items()
++                }
++
+             col_refs = {}
+             for alias, aggregate in aggregates.items():
+                 replacements = {}

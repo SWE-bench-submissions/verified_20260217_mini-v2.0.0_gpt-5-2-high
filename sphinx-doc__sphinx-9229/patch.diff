@@ -1,0 +1,115 @@
+diff --git a/sphinx/ext/autodoc/__init__.py b/sphinx/ext/autodoc/__init__.py
+index 1f4c98284..2083f94ef 100644
+--- a/sphinx/ext/autodoc/__init__.py
++++ b/sphinx/ext/autodoc/__init__.py
+@@ -1785,6 +1785,43 @@ class DataDocumenterMixinBase:
+         """Update docstring for the NewType object."""
+         pass
+ 
++    def has_docstring_comment(self) -> bool:
++        """Check if a docstring-comment exists for the current target.
++
++        This inspects comments/docstrings attached to assignments (``#:`` style
++        comments and string-literal docstrings right after assignments).
++
++        The method is used to decide whether autodoc should emit fallback
++        messages like ``alias of ...``.
++        """
++        objpath = getattr(self, 'objpath', None)
++        if not objpath:
++            return False
++
++        name = objpath[-1]
++        comment = None
++
++        get_module_comment = getattr(self, 'get_module_comment', None)
++        if callable(get_module_comment):
++            try:
++                comment = get_module_comment(name)
++            except Exception:
++                comment = None
++
++        if comment is None:
++            get_attribute_comment = getattr(self, 'get_attribute_comment', None)
++            parent = getattr(self, 'parent', None)
++            if callable(get_attribute_comment) and parent is not None:
++                try:
++                    comment = get_attribute_comment(parent, name)
++                except Exception:
++                    comment = None
++
++        if not comment:
++            return False
++
++        return any(line.strip() for line in comment)
++
+ 
+ class GenericAliasMixin(DataDocumenterMixinBase):
+     """
+@@ -1797,7 +1834,8 @@ class GenericAliasMixin(DataDocumenterMixinBase):
+                 super().should_suppress_directive_header())
+ 
+     def update_content(self, more_content: StringList) -> None:
+-        if inspect.isgenericalias(self.object):
++        if (inspect.isgenericalias(self.object) and
++                not self.has_docstring_comment()):
+             more_content.append(_('alias of %s') % restify(self.object), '')
+             more_content.append('', '')
+ 
+@@ -1815,7 +1853,8 @@ class NewTypeMixin(DataDocumenterMixinBase):
+                 super().should_suppress_directive_header())
+ 
+     def update_content(self, more_content: StringList) -> None:
+-        if inspect.isNewType(self.object):
++        if (inspect.isNewType(self.object) and
++                not self.has_docstring_comment()):
+             supertype = restify(self.object.__supertype__)
+             more_content.append(_('alias of %s') % supertype, '')
+             more_content.append('', '')
+@@ -1848,7 +1887,8 @@ class TypeVarMixin(DataDocumenterMixinBase):
+             return super().get_doc()  # type: ignore
+ 
+     def update_content(self, more_content: StringList) -> None:
+-        if isinstance(self.object, TypeVar):
++        if (isinstance(self.object, TypeVar) and
++                not self.has_docstring_comment()):
+             attrs = [repr(self.object.__name__)]
+             for constraint in self.object.__constraints__:
+                 attrs.append(stringify_typehint(constraint))
+@@ -2001,7 +2041,7 @@ class DataDocumenter(GenericAliasMixin, NewTypeMixin, TypeVarMixin,
+     def get_doc(self, ignore: int = None) -> Optional[List[List[str]]]:
+         # Check the variable has a docstring-comment
+         comment = self.get_module_comment(self.objpath[-1])
+-        if comment:
++        if comment and any(line.strip() for line in comment):
+             return [comment]
+         else:
+             return super().get_doc(ignore)
+@@ -2574,7 +2614,7 @@ class AttributeDocumenter(GenericAliasMixin, NewTypeMixin, SlotsMixin,  # type:
+     def get_doc(self, ignore: int = None) -> Optional[List[List[str]]]:
+         # Check the attribute has a docstring-comment
+         comment = self.get_attribute_comment(self.parent, self.objpath[-1])
+-        if comment:
++        if comment and any(line.strip() for line in comment):
+             return [comment]
+ 
+         try:
+diff --git a/sphinx/util/typing.py b/sphinx/util/typing.py
+index af6edcae0..38d771c6d 100644
+--- a/sphinx/util/typing.py
++++ b/sphinx/util/typing.py
+@@ -33,9 +33,11 @@ else:
+             ref = _ForwardRef(self.arg)
+             return ref._eval_type(globalns, localns)
+ 
+-if sys.version_info > (3, 10):
+-    from types import Union as types_Union
+-else:
++try:
++    # ``types.UnionType`` is the runtime type of PEP 604 unions (``X | Y``).
++    # It is available on Python 3.10+.
++    from types import UnionType as types_Union  # type: ignore[attr-defined]
++except ImportError:  # pragma: no cover
+     types_Union = None
+ 
+ if False:

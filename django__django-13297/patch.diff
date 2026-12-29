@@ -1,0 +1,62 @@
+diff --git a/django/views/generic/base.py b/django/views/generic/base.py
+index ea5baca08d..e86b839b25 100644
+--- a/django/views/generic/base.py
++++ b/django/views/generic/base.py
+@@ -159,18 +159,39 @@ class TemplateView(TemplateResponseMixin, ContextMixin, View):
+     def get(self, request, *args, **kwargs):
+         # RemovedInDjango40Warning: when the deprecation ends, replace with:
+         #   context = self.get_context_data()
+-        context_kwargs = _wrap_url_kwargs_with_deprecation_warning(kwargs)
+-        context = self.get_context_data(**context_kwargs)
++        context = self.get_context_data(**kwargs)
++        _add_url_kwargs_deprecation_warnings(context, kwargs)
+         return self.render_to_response(context)
+ 
+ 
+ # RemovedInDjango40Warning
+-def _wrap_url_kwargs_with_deprecation_warning(url_kwargs):
+-    context_kwargs = {}
++def _add_url_kwargs_deprecation_warnings(context, url_kwargs):
++    """Wrap URL kwargs in the template context with a deprecation warning.
++
++    TemplateView historically passed URL keyword arguments to get_context_data()
++    which, via ContextMixin, made them available as top-level template context
++    variables. Accessing those variables in templates is deprecated in favor of
++    using view.kwargs.
++
++    The warning should be raised when the value is used by the template, not
++    while user code in get_context_data() is running.
++    """
++    if not hasattr(context, '__setitem__'):
++        return
++
+     for key, value in url_kwargs.items():
+-        # Bind into function closure.
+-        @SimpleLazyObject
+-        def access_value(key=key, value=value):
++        if key not in context:
++            continue
++
++        try:
++            same_value = context[key] is value or context[key] == value
++        except Exception:
++            same_value = context[key] is value
++
++        if not same_value:
++            continue
++
++        def _lazy_value(key=key, value=value):
+             warnings.warn(
+                 'TemplateView passing URL kwargs to the context is '
+                 'deprecated. Reference %s in your template through '
+@@ -178,8 +199,8 @@ def _wrap_url_kwargs_with_deprecation_warning(url_kwargs):
+                 RemovedInDjango40Warning, stacklevel=2,
+             )
+             return value
+-        context_kwargs[key] = access_value
+-    return context_kwargs
++
++        context[key] = SimpleLazyObject(_lazy_value)
+ 
+ 
+ class RedirectView(View):

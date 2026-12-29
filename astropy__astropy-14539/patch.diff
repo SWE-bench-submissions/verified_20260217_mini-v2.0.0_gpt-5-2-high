@@ -1,0 +1,73 @@
+diff --git a/astropy/io/fits/diff.py b/astropy/io/fits/diff.py
+index 100cdf1b8..cc3ebab02 100644
+--- a/astropy/io/fits/diff.py
++++ b/astropy/io/fits/diff.py
+@@ -1426,6 +1426,31 @@ class TableDataDiff(_BaseDiff):
+         # Though it *may* lead to inconsistencies in these rare cases, this
+         # just assumes that there are no duplicated column names in either
+         # table, and that the column names can be treated case-insensitively.
++
++        def _table_value_differs(va, vb):
++            """Return `True` if two table cell values differ.
++
++            This is used primarily to safely compare variable-length-array (VLA)
++            columns, for which each row may contain an ndarray.
++            """
++            if isinstance(va, np.ndarray) or isinstance(vb, np.ndarray):
++                if not (isinstance(va, np.ndarray) and isinstance(vb, np.ndarray)):
++                    return True
++                if va.shape != vb.shape:
++                    return True
++                if np.issubdtype(va.dtype, np.number) and np.issubdtype(
++                    vb.dtype, np.number
++                ):
++                    return where_not_allclose(va, vb, rtol=self.rtol, atol=self.atol)[
++                        0
++                    ].size > 0
++                return not np.array_equal(va, vb)
++
++            if np.isscalar(va) and np.isscalar(vb):
++                return diff_values(va, vb, rtol=self.rtol, atol=self.atol)
++
++            return va != vb
++
+         for col in self.common_columns:
+             name_lower = col.name.lower()
+             if name_lower in ignore_fields:
+@@ -1449,18 +1474,31 @@ class TableDataDiff(_BaseDiff):
+                 arrb.dtype, np.floating
+             ):
+                 diffs = where_not_allclose(arra, arrb, rtol=self.rtol, atol=self.atol)
+-            elif "P" in col.format:
++            elif getattr(col.format, "format", None) in ("P", "Q"):
++                # Variable-length arrays (VLA) are stored as object arrays where
++                # each element is a numpy array.  Comparing these with ``!=`` can
++                # raise exceptions (or produce incorrect results), so compare
++                # row-by-row instead.
+                 diffs = (
+                     [
+                         idx
+                         for idx in range(len(arra))
+-                        if not np.allclose(
+-                            arra[idx], arrb[idx], rtol=self.rtol, atol=self.atol
+-                        )
++                        if _table_value_differs(arra[idx], arrb[idx])
+                     ],
+                 )
+             else:
+-                diffs = np.where(arra != arrb)
++                try:
++                    diffs = np.where(arra != arrb)
++                except ValueError:
++                    # Fall back to a safe row-by-row comparison for object-dtype
++                    # columns containing array-like elements.
++                    diffs = (
++                        [
++                            idx
++                            for idx in range(len(arra))
++                            if _table_value_differs(arra[idx], arrb[idx])
++                        ],
++                    )
+ 
+             self.diff_total += len(set(diffs[0]))
+ 

@@ -1,0 +1,19 @@
+diff --git a/django/db/models/aggregates.py b/django/db/models/aggregates.py
+index 8c4eae7906..15688397a8 100644
+--- a/django/db/models/aggregates.py
++++ b/django/db/models/aggregates.py
+@@ -65,7 +65,13 @@ class Aggregate(Func):
+         if hasattr(default, 'resolve_expression'):
+             default = default.resolve_expression(query, allow_joins, reuse, summarize)
+         c.default = None  # Reset the default argument before wrapping.
+-        return Coalesce(c, default, output_field=c._output_field_or_none)
++        # The aggregate is already resolved with summarize=True when used in
++        # QuerySet.aggregate(). When wrapping it, keep the summary flag so the
++        # ORM can correctly detect it and move it to an outer AggregateQuery
++        # when a subquery is required (e.g. existing annotations).
++        coalesce = Coalesce(c, default, output_field=c._output_field_or_none)
++        coalesce.is_summary = summarize
++        return coalesce
+ 
+     @property
+     def default_alias(self):

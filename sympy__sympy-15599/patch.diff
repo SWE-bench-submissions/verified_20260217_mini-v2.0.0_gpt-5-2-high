@@ -1,0 +1,22 @@
+diff --git a/sympy/core/mod.py b/sympy/core/mod.py
+index eae25630c..148cf3a98 100644
+--- a/sympy/core/mod.py
++++ b/sympy/core/mod.py
+@@ -118,6 +118,17 @@ def doit(p, q):
+                 return cls(net, q)
+ 
+         elif isinstance(p, Mul):
++            # If p is known to be integer and has an integer coefficient,
++            # that coefficient can be reduced modulo an integer q.
++            #
++            # For integers: Mod(k*rest, q) == Mod((k % q)*rest, q).
++            # This helps e.g. Mod(3*i, 2) -> Mod(i, 2) for i integer.
++            if q.is_Integer and p.is_integer:
++                cp, rest = p.as_coeff_Mul()
++                if cp.is_Integer:
++                    r = cp % q
++                    if r != cp:
++                        return cls(r*rest, q)
+             # separating into modulus and non modulus
+             both_l = non_mod_l, mod_l = [], []
+             for arg in p.args:

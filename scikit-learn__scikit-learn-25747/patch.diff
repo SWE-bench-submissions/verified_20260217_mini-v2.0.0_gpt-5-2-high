@@ -1,0 +1,41 @@
+diff --git a/sklearn/utils/_set_output.py b/sklearn/utils/_set_output.py
+index 335773c6a..7f0cd3938 100644
+--- a/sklearn/utils/_set_output.py
++++ b/sklearn/utils/_set_output.py
+@@ -15,9 +15,10 @@ def _wrap_in_pandas_container(
+ ):
+     """Create a Pandas DataFrame.
+ 
+-    If `data_to_wrap` is a DataFrame, then the `columns` and `index` will be changed
+-    inplace. If `data_to_wrap` is a ndarray, then a new DataFrame is created with
+-    `columns` and `index`.
++    If `data_to_wrap` is a DataFrame, then the `columns` will be changed inplace
++    and the `index` will be changed inplace when its length matches the number of
++    rows in `data_to_wrap`. If `data_to_wrap` is a ndarray, then a new DataFrame
++    is created with `columns` and `index`.
+ 
+     Parameters
+     ----------
+@@ -52,6 +53,22 @@ def _wrap_in_pandas_container(
+ 
+     pd = check_pandas_support("Setting output container to 'pandas'")
+ 
++    # When the estimator changes the number of samples (e.g. through
++    # aggregation), the output can legitimately have a different number of rows
++    # than the original input. In such cases, we cannot safely override the
++    # output index with the original input index.
++    if index is not None:
++        try:
++            n_rows = data_to_wrap.shape[0]
++        except Exception:
++            try:
++                n_rows = len(data_to_wrap)
++            except Exception:
++                n_rows = None
++
++        if n_rows is None or len(index) != n_rows:
++            index = None
++
+     if isinstance(data_to_wrap, pd.DataFrame):
+         if columns is not None:
+             data_to_wrap.columns = columns

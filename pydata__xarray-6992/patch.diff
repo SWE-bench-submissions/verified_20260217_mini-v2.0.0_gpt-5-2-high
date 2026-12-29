@@ -1,0 +1,19 @@
+diff --git a/xarray/core/dataset.py b/xarray/core/dataset.py
+index 620f32f8..98639afe 100644
+--- a/xarray/core/dataset.py
++++ b/xarray/core/dataset.py
+@@ -365,7 +365,13 @@ class DataVariables(Mapping[Any, "DataArray"]):
+         )
+ 
+     def __len__(self) -> int:
+-        return len(self._dataset._variables) - len(self._dataset._coord_names)
++        # NOTE: ``_coord_names`` may include entries that are not present in
++        # ``_variables`` (e.g. after certain index operations).
++        # Only subtract coordinates that are actually backed by variables.
++        coord_names_in_vars = self._dataset._coord_names.intersection(
++            self._dataset._variables
++        )
++        return len(self._dataset._variables) - len(coord_names_in_vars)
+ 
+     def __contains__(self, key: Hashable) -> bool:
+         return key in self._dataset._variables and key not in self._dataset._coord_names

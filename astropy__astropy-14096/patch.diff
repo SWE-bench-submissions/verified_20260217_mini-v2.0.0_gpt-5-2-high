@@ -1,0 +1,39 @@
+diff --git a/astropy/coordinates/sky_coordinate.py b/astropy/coordinates/sky_coordinate.py
+index ab475f7d0..0a05dc01b 100644
+--- a/astropy/coordinates/sky_coordinate.py
++++ b/astropy/coordinates/sky_coordinate.py
+@@ -1,4 +1,5 @@
+ import copy
++import inspect
+ import operator
+ import re
+ import warnings
+@@ -871,6 +872,28 @@ class SkyCoord(ShapedLikeNDArray):
+         Overrides getattr to return coordinates that this can be transformed
+         to, based on the alias attr in the primary transform graph.
+         """
++
++        # NOTE: ``object.__getattribute__`` will fall back to calling
++        # ``__getattr__`` whenever *any* ``AttributeError`` is raised during
++        # attribute access.  That includes errors raised inside descriptor
++        # access (e.g., a subclass-defined ``@property``).
++        #
++        # For instance, if ``prop`` is a property and its getter tries to
++        # access a missing attribute, the resulting ``AttributeError`` would
++        # normally be intercepted and re-routed here as if ``prop`` itself did
++        # not exist, masking the real cause.
++        #
++        # If the requested attribute is actually defined on the class (i.e.,
++        # it is a descriptor), re-do the descriptor access directly so that any
++        # ``AttributeError`` coming from inside the descriptor is propagated.
++        try:
++            descr = inspect.getattr_static(self, attr)
++        except AttributeError:
++            descr = None
++        else:
++            if hasattr(descr, "__get__"):
++                return descr.__get__(self, type(self))
++
+         if "_sky_coord_frame" in self.__dict__:
+             if self._is_name(attr):
+                 return self  # Should this be a deepcopy of self?

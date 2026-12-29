@@ -1,0 +1,130 @@
+diff --git a/sympy/parsing/sympy_parser.py b/sympy/parsing/sympy_parser.py
+index 52711d1324..64209f6f82 100644
+--- a/sympy/parsing/sympy_parser.py
++++ b/sympy/parsing/sympy_parser.py
+@@ -1110,6 +1110,12 @@ class EvaluateFalseTransformer(ast.NodeTransformer):
+         ast.BitAnd: 'And',
+         ast.BitXor: 'Not',
+     }
++    relational_operators = {
++        ast.Lt: 'Lt',
++        ast.LtE: 'Le',
++        ast.Gt: 'Gt',
++        ast.GtE: 'Ge',
++    }
+     functions = (
+         'Abs', 'im', 're', 'sign', 'arg', 'conjugate',
+         'acos', 'acot', 'acsc', 'asec', 'asin', 'atan',
+@@ -1117,8 +1123,17 @@ class EvaluateFalseTransformer(ast.NodeTransformer):
+         'cos', 'cot', 'csc', 'sec', 'sin', 'tan',
+         'cosh', 'coth', 'csch', 'sech', 'sinh', 'tanh',
+         'exp', 'ln', 'log', 'sqrt', 'cbrt',
++        'Eq', 'Ne', 'Lt', 'Le', 'Gt', 'Ge',
+     )
+ 
++    def _evaluate_false_keyword(self):
++        return ast.keyword(arg='evaluate',
++            value=ast.NameConstant(value=False, ctx=ast.Load()))
++
++    def _has_evaluate_keyword(self, node):
++        return any(getattr(k, 'arg', None) == 'evaluate'
++            for k in getattr(node, 'keywords', ()))
++
+     def flatten(self, args, func):
+         result = []
+         for arg in args:
+@@ -1145,7 +1160,7 @@ def visit_BinOp(self, node):
+                 right = ast.Call(
+                     func=ast.Name(id='Mul', ctx=ast.Load()),
+                     args=[ast.UnaryOp(op=ast.USub(), operand=ast.Num(1)), right],
+-                    keywords=[ast.keyword(arg='evaluate', value=ast.NameConstant(value=False, ctx=ast.Load()))],
++                    keywords=[self._evaluate_false_keyword()],
+                     starargs=None,
+                     kwargs=None
+                 )
+@@ -1156,7 +1171,7 @@ def visit_BinOp(self, node):
+                     left = ast.Call(
+                     func=ast.Name(id='Pow', ctx=ast.Load()),
+                     args=[left, ast.UnaryOp(op=ast.USub(), operand=ast.Num(1))],
+-                    keywords=[ast.keyword(arg='evaluate', value=ast.NameConstant(value=False, ctx=ast.Load()))],
++                    keywords=[self._evaluate_false_keyword()],
+                     starargs=None,
+                     kwargs=None
+                 )
+@@ -1164,7 +1179,7 @@ def visit_BinOp(self, node):
+                     right = ast.Call(
+                     func=ast.Name(id='Pow', ctx=ast.Load()),
+                     args=[right, ast.UnaryOp(op=ast.USub(), operand=ast.Num(1))],
+-                    keywords=[ast.keyword(arg='evaluate', value=ast.NameConstant(value=False, ctx=ast.Load()))],
++                    keywords=[self._evaluate_false_keyword()],
+                     starargs=None,
+                     kwargs=None
+                 )
+@@ -1174,7 +1189,7 @@ def visit_BinOp(self, node):
+             new_node = ast.Call(
+                 func=ast.Name(id=sympy_class, ctx=ast.Load()),
+                 args=[left, right],
+-                keywords=[ast.keyword(arg='evaluate', value=ast.NameConstant(value=False, ctx=ast.Load()))],
++                keywords=[self._evaluate_false_keyword()],
+                 starargs=None,
+                 kwargs=None
+             )
+@@ -1186,10 +1201,56 @@ def visit_BinOp(self, node):
+             return new_node
+         return node
+ 
++    def visit_Compare(self, node):
++        if not node.ops:
++            return node
++
++        # Transform comparisons so that evaluate=False is respected for
++        # Relational objects (e.g. keep 1 < 2 unevaluated).
++        left = self.visit(node.left)
++        comparators = [self.visit(c) for c in node.comparators]
++
++        def _relational_call(op, a, b):
++            opcls = op.__class__
++            if opcls not in self.relational_operators:
++                return None
++            sympy_class = self.relational_operators[opcls]
++            return ast.Call(
++                func=ast.Name(id=sympy_class, ctx=ast.Load()),
++                args=[a, b],
++                keywords=[self._evaluate_false_keyword()],
++                starargs=None,
++                kwargs=None
++            )
++
++        # Simple comparison: a < b
++        if len(node.ops) == 1:
++            new_node = _relational_call(node.ops[0], left, comparators[0])
++            return new_node if new_node is not None else node
++
++        # Chained comparisons: a < b < c -> And(a < b, b < c, evaluate=False)
++        rels = []
++        a = left
++        for op, b in zip(node.ops, comparators):
++            rel = _relational_call(op, a, b)
++            if rel is None:
++                return node
++            rels.append(rel)
++            a = b
++
++        return ast.Call(
++            func=ast.Name(id='And', ctx=ast.Load()),
++            args=rels,
++            keywords=[self._evaluate_false_keyword()],
++            starargs=None,
++            kwargs=None
++        )
++
+     def visit_Call(self, node):
+         new_node = self.generic_visit(node)
+-        if isinstance(node.func, ast.Name) and node.func.id in self.functions:
+-            new_node.keywords.append(ast.keyword(arg='evaluate', value=ast.NameConstant(value=False, ctx=ast.Load())))
++        if (isinstance(node.func, ast.Name) and node.func.id in self.functions
++                and not self._has_evaluate_keyword(new_node)):
++            new_node.keywords.append(self._evaluate_false_keyword())
+         return new_node
+ 
+ 

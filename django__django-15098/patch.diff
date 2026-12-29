@@ -1,0 +1,92 @@
+diff --git a/django/urls/resolvers.py b/django/urls/resolvers.py
+index 6ea18dd22f..f0eb52f3be 100644
+--- a/django/urls/resolvers.py
++++ b/django/urls/resolvers.py
+@@ -322,7 +322,7 @@ class LocalePrefixPattern:
+ 
+     def match(self, path):
+         language_prefix = self.language_prefix
+-        if path.startswith(language_prefix):
++        if path.lower().startswith(language_prefix.lower()):
+             return path[len(language_prefix):], (), {}
+         return None
+ 
+diff --git a/django/utils/translation/__init__.py b/django/utils/translation/__init__.py
+index 29ac60ad1d..145b6ef35f 100644
+--- a/django/utils/translation/__init__.py
++++ b/django/utils/translation/__init__.py
+@@ -200,20 +200,45 @@ def to_language(locale):
+ 
+ 
+ def to_locale(language):
+-    """Turn a language name (en-us) into a locale name (en_US)."""
+-    lang, _, country = language.lower().partition('-')
+-    if not country:
+-        return language[:3].lower() + language[3:]
+-    # A language with > 2 characters after the dash only has its first
+-    # character after the dash capitalized; e.g. sr-latn becomes sr_Latn.
+-    # A language with 2 characters after the dash has both characters
+-    # capitalized; e.g. en-us becomes en_US.
+-    country, _, tail = country.partition('-')
+-    country = country.title() if len(country) > 2 else country.upper()
+-    if tail:
+-        country += '-' + tail
+-    return lang + '_' + country
++    """Turn a language name (en-us) into a locale name (en_US).
+ 
++    In addition to the traditional ``language-REGION`` format, support
++    ``language-Script-REGION`` language tags by formatting them as
++    ``language_Script_REGION`` (e.g. ``en-latn-us`` -> ``en_Latn_US``).
++    """
++    if not language:
++        return language
++    # Split off a gettext modifier (e.g. ``sr@latin``).
++    base, has_modifier, modifier = str(language).partition('@')
++    lang, has_dash, rest = base.lower().partition('-')
++    if not has_dash:
++        # No region specified. Keep backward-compatible behavior which
++        # lowercases only the language part (supports inputs like ``en_US``).
++        locale = base[:3].lower() + base[3:]
++    else:
++        first, has_more, tail = rest.partition('-')
++        # A language with > 2 characters after the dash only has its first
++        # character after the dash capitalized; e.g. sr-latn becomes sr_Latn.
++        # A language with 2 characters after the dash has both characters
++        # capitalized; e.g. en-us becomes en_US.
++        first = first.title() if len(first) > 2 else first.upper()
++        if has_more and len(first) == 4 and tail:
++            # Script + region (BCP 47): ``language-Script-REGION``.
++            region, has_tail, remainder = tail.partition('-')
++            if (len(region) == 2 and region.isalpha()) or (len(region) == 3 and region.isdigit()):
++                region = region.upper()
++                locale = f"{lang}_{first}_{region}"
++                if has_tail:
++                    locale += '-' + remainder
++            else:
++                locale = lang + '_' + first + '-' + tail
++        elif has_more:
++            locale = lang + '_' + first + '-' + tail
++        else:
++            locale = lang + '_' + first
++    if has_modifier:
++        locale = f"{locale}@{modifier}"
++    return locale
+ 
+ def get_language_from_request(request, check_path=False):
+     return _trans.get_language_from_request(request, check_path)
+diff --git a/django/utils/translation/trans_real.py b/django/utils/translation/trans_real.py
+index 7dcc77b46c..32f83a71ce 100644
+--- a/django/utils/translation/trans_real.py
++++ b/django/utils/translation/trans_real.py
+@@ -43,7 +43,10 @@ language_code_re = _lazy_re_compile(
+     re.IGNORECASE
+ )
+ 
+-language_code_prefix_re = _lazy_re_compile(r'^/(\w+([@-]\w+)?)(/|$)')
++language_code_prefix_re = _lazy_re_compile(
++    r'^/([a-z]{1,8}(?:-[a-z0-9]{1,8})*(?:@[a-z0-9]{1,20})?)(/|$)',
++    re.IGNORECASE,
++)
+ 
+ 
+ @receiver(setting_changed)

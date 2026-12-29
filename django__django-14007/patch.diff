@@ -1,0 +1,55 @@
+diff --git a/django/db/models/sql/compiler.py b/django/db/models/sql/compiler.py
+index f02199d97c..26fce863f5 100644
+--- a/django/db/models/sql/compiler.py
++++ b/django/db/models/sql/compiler.py
+@@ -6,7 +6,7 @@ from itertools import chain
+ from django.core.exceptions import EmptyResultSet, FieldError
+ from django.db import DatabaseError, NotSupportedError
+ from django.db.models.constants import LOOKUP_SEP
+-from django.db.models.expressions import F, OrderBy, RawSQL, Ref, Value
++from django.db.models.expressions import Col, F, OrderBy, RawSQL, Ref, Value
+ from django.db.models.functions import Cast, Random
+ from django.db.models.query_utils import Q, select_related_descend
+ from django.db.models.sql.constants import (
+@@ -1234,6 +1234,21 @@ class SQLInsertCompiler(SQLCompiler):
+     returning_fields = None
+     returning_params = tuple()
+ 
++    def _convert_insert_returning(self, rows):
++        """Apply database and field converters to returned INSERT values.
++
++        This mirrors the conversion pipeline used for SELECT queries so that
++        Field.from_db_value() (and backend converters) are applied to values
++        fetched via INSERT ... RETURNING (or similar mechanisms).
++        """
++        if not rows:
++            return rows
++        expressions = [Col(None, field) for field in self.returning_fields]
++        converters = SQLCompiler.get_converters(self, expressions)
++        if not converters:
++            return rows
++        return [tuple(row) for row in SQLCompiler.apply_converters(self, rows, converters)]
++
+     def field_as_sql(self, field, val):
+         """
+         Take a field and a value intended to be saved on that field, and
+@@ -1412,13 +1427,16 @@ class SQLInsertCompiler(SQLCompiler):
+             if not self.returning_fields:
+                 return []
+             if self.connection.features.can_return_rows_from_bulk_insert and len(self.query.objs) > 1:
+-                return self.connection.ops.fetch_returned_insert_rows(cursor)
++                rows = self.connection.ops.fetch_returned_insert_rows(cursor)
++                return self._convert_insert_returning(rows)
+             if self.connection.features.can_return_columns_from_insert:
+                 assert len(self.query.objs) == 1
+-                return [self.connection.ops.fetch_returned_insert_columns(cursor, self.returning_params)]
+-            return [(self.connection.ops.last_insert_id(
++                rows = [self.connection.ops.fetch_returned_insert_columns(cursor, self.returning_params)]
++                return self._convert_insert_returning(rows)
++            rows = [(self.connection.ops.last_insert_id(
+                 cursor, self.query.get_meta().db_table, self.query.get_meta().pk.column
+             ),)]
++            return self._convert_insert_returning(rows)
+ 
+ 
+ class SQLDeleteCompiler(SQLCompiler):

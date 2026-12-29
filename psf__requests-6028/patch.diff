@@ -1,0 +1,72 @@
+diff --git a/requests/sessions.py b/requests/sessions.py
+index 3f59cab9..f0ee1493 100644
+--- a/requests/sessions.py
++++ b/requests/sessions.py
+@@ -293,7 +293,7 @@ class SessionRedirectMixin(object):
+         except KeyError:
+             username, password = None, None
+ 
+-        if username and password:
++        if username:
+             headers['Proxy-Authorization'] = _basic_auth_str(username, password)
+ 
+         return new_proxies
+diff --git a/requests/utils.py b/requests/utils.py
+index 1c2ae4e0..97ee952f 100644
+--- a/requests/utils.py
++++ b/requests/utils.py
+@@ -986,17 +986,49 @@ def get_auth_from_url(url):
+     """Given a url with authentication components, extract them into a tuple of
+     username,password.
+ 
++    This function is used for both regular request URLs and proxy URLs.
++    It must be tolerant of URLs that contain a username but omit a password
++    (e.g. ``http://user@host``), and it should behave consistently across
++    Python versions.
++
+     :rtype: (str,str)
+     """
+-    parsed = urlparse(url)
++    if isinstance(url, bytes):
++        # Preserve original bytes when later re-encoding for Basic auth.
++        url = url.decode('latin1')
+ 
++    # Prefer urllib3's URL parser (used elsewhere in Requests) to avoid
++    # differences/edge-cases in stdlib url parsing across Python versions.
+     try:
+-        auth = (unquote(parsed.username), unquote(parsed.password))
+-    except (AttributeError, TypeError):
+-        auth = ('', '')
++        parsed = parse_url(url)
++    except Exception:
++        parsed = None
++
++    if parsed is not None and parsed.auth is not None:
++        auth = parsed.auth
++        # urllib3 returns the entire userinfo section as a single string.
++        if ':' in auth:
++            username, password = auth.split(':', 1)
++        else:
++            username, password = auth, ''
+ 
+-    return auth
++        return (unquote(username), unquote(password))
++
++    parsed = urlparse(url)
+ 
++    def _clean(value):
++        if value is None:
++            return ''
++        if isinstance(value, bytes):
++            value = value.decode('latin1')
++        return unquote(value)
++
++    # Pull username/password separately so we don't accidentally discard the
++    # username when the password is absent.
++    return (
++        _clean(getattr(parsed, 'username', None)),
++        _clean(getattr(parsed, 'password', None)),
++    )
+ 
+ # Moved outside of function to avoid recompile every call
+ _CLEAN_HEADER_REGEX_BYTE = re.compile(b'^\\S[^\\r\\n]*$|^$')

@@ -1,0 +1,63 @@
+diff --git a/sympy/codegen/ast.py b/sympy/codegen/ast.py
+index a02714b174..cf8e5677ae 100644
+--- a/sympy/codegen/ast.py
++++ b/sympy/codegen/ast.py
+@@ -132,6 +132,7 @@
+ 
+ from sympy.core.relational import (Ge, Gt, Le, Lt)
+ from sympy.core import Symbol, Tuple, Dummy
++from sympy.core.symbol import Str as _SympyStr
+ from sympy.core.basic import Basic
+ from sympy.core.expr import Expr
+ from sympy.core.numbers import Float, Integer, oo
+@@ -900,10 +901,50 @@ class String(Token):
+ 
+     @classmethod
+     def _construct_text(cls, text):
++        """Normalize input accepted by the constructor.
++
++        The public attribute ``text`` is a Python ``str``. Internally, however,
++        ``String`` stores a SymPy ``Str`` in ``.args`` so that argument
++        invariance holds::
++
++            s.func(*s.args) == s
++
++        """
++        if isinstance(text, _SympyStr):
++            text = text.name
+         if not isinstance(text, str):
+             raise TypeError("Argument text is not a string type.")
+         return text
+ 
++    def __new__(cls, *args, **kwargs):
++        # Pass through existing instances when given as sole argument
++        if len(args) == 1 and not kwargs and isinstance(args[0], cls):
++            return args[0]
++
++        if len(args) > 1:
++            raise ValueError("Too many arguments (%d), expected at most 1" % len(args))
++
++        if args:
++            if 'text' in kwargs:
++                raise TypeError("Got multiple values for attribute 'text'")
++            text = args[0]
++        else:
++            if 'text' in kwargs:
++                text = kwargs.pop('text')
++            else:
++                raise TypeError("No value for 'text' given and attribute has no default")
++
++        if kwargs:
++            raise ValueError("Unknown keyword arguments: %s" % ' '.join(kwargs))
++
++        text = cls._construct_text(text)
++
++        # Store a SymPy Str in .args for argument invariance, while keeping
++        # the attribute ``text`` as a Python ``str`` for external consumers.
++        obj = CodegenAST.__new__(cls, _SympyStr(text))
++        obj.text = text
++        return obj
++
+     def _sympystr(self, printer, *args, **kwargs):
+         return self.text
+ 

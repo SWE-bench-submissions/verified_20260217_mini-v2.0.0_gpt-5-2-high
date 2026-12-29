@@ -1,0 +1,39 @@
+diff --git a/lib/matplotlib/cbook.py b/lib/matplotlib/cbook.py
+index c9699b2e21..cb93c856dd 100644
+--- a/lib/matplotlib/cbook.py
++++ b/lib/matplotlib/cbook.py
+@@ -788,6 +788,34 @@ class Grouper:
+     def __init__(self, init=()):
+         self._mapping = {weakref.ref(x): [weakref.ref(x)] for x in init}
+ 
++    def __getstate__(self):
++        """Return the state of the grouper for pickling.
++
++        `.Grouper` internally uses weak references, which are not picklable.
++        We serialize the disjoint sets as lists of strong references and
++        reconstruct the weak-reference-based mapping when unpickling.
++        """
++        # Ensure we don't serialize dead weakrefs.
++        self.clean()
++        unique_groups = {id(group): group for group in self._mapping.values()}
++        groups = []
++        for group in unique_groups.values():
++            members = [ref() for ref in group]
++            # ``clean`` should have dropped dead refs, but be robust.
++            members = [m for m in members if m is not None]
++            if members:
++                groups.append(members)
++        return {"groups": groups}
++
++    def __setstate__(self, state):
++        groups = state.get("groups", [])
++        self._mapping = {}
++        for group in groups:
++            if not group:
++                continue
++            a, *rest = group
++            self.join(a, *rest)
++
+     def __contains__(self, item):
+         return weakref.ref(item) in self._mapping
+ 

@@ -1,0 +1,33 @@
+diff --git a/sympy/geometry/point.py b/sympy/geometry/point.py
+index 7c978c47be..583c46f56f 100644
+--- a/sympy/geometry/point.py
++++ b/sympy/geometry/point.py
+@@ -105,6 +105,28 @@ class Point(GeometryEntity):
+ 
+     is_Point = True
+ 
++    # Ensure that SymPy Expr operations (e.g. Float*Point) defer to Point's
++    # implementation rather than building invalid Mul/Add expressions
++    # containing a Point.
++    _op_priority = 11.0
++
++    def __radd__(self, other):
++        return self.__add__(other)
++
++    def __rsub__(self, other):
++        try:
++            return Point(other, evaluate=False) - self
++        except TypeError:
++            raise GeometryError("Don't know how to subtract a Point object from {}".format(other))
++
++    def __rmul__(self, factor):
++        return self.__mul__(factor)
++
++    def __rdiv__(self, other):
++        return NotImplemented
++
++    __rtruediv__ = __rdiv__
++
+     def __new__(cls, *args, **kwargs):
+         evaluate = kwargs.get('evaluate', global_evaluate[0])
+         on_morph = kwargs.get('on_morph', 'ignore')

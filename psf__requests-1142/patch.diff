@@ -1,0 +1,131 @@
+diff --git a/requests/cookies.py b/requests/cookies.py
+index bd7289e..85e7624 100644
+--- a/requests/cookies.py
++++ b/requests/cookies.py
+@@ -7,6 +7,11 @@ requests.utils imports from here, so be careful with imports.
+ """
+ 
+ import collections
++
++try:
++    from collections.abc import MutableMapping
++except ImportError:  # pragma: no cover
++    from collections import MutableMapping
+ from .compat import cookielib, urlparse, Morsel
+ 
+ try:
+@@ -133,7 +138,7 @@ class CookieConflictError(RuntimeError):
+     Use .get and .set and include domain and path args in order to be more specific."""
+ 
+ 
+-class RequestsCookieJar(cookielib.CookieJar, collections.MutableMapping):
++class RequestsCookieJar(cookielib.CookieJar, MutableMapping):
+     """Compatibility class; is a cookielib.CookieJar, but exposes a dict interface.
+ 
+     This is the CookieJar we create by default for requests and sessions that
+diff --git a/requests/models.py b/requests/models.py
+index 9926045..49c6947 100644
+--- a/requests/models.py
++++ b/requests/models.py
+@@ -137,10 +137,10 @@ class RequestHooksMixin(object):
+     def register_hook(self, event, hook):
+         """Properly register a hook."""
+ 
+-        if isinstance(hook, collections.Callable):
++        if callable(hook):
+             self.hooks[event].append(hook)
+         elif hasattr(hook, '__iter__'):
+-            self.hooks[event].extend(h for h in hook if isinstance(h, collections.Callable))
++            self.hooks[event].extend(h for h in hook if callable(h))
+ 
+     def deregister_hook(self, event, hook):
+         """Deregister a previously registered hook.
+@@ -386,12 +386,28 @@ class PreparedRequest(RequestEncodingMixin, RequestHooksMixin):
+         self.body = body
+ 
+     def prepare_content_length(self, body):
++        # Historically Requests added ``Content-Length: 0`` for requests that
++        # had no body. While valid per HTTP, some servers incorrectly reject
++        # GET/HEAD requests that include it. Avoid sending the header for those
++        # methods unless we have an explicit body.
++        if body is None:
++            # Don't send a Content-Length header on methods that don't define a
++            # request body by default. Some servers incorrectly reject GET/HEAD
++            # requests that include it.
++            if self.method in ('GET', 'HEAD'):
++                self.headers.pop('Content-Length', None)
++                return
++
++            # Preserve historical behaviour for other HTTP methods.
++            self.headers['Content-Length'] = '0'
++            return
++
+         self.headers['Content-Length'] = '0'
+         if hasattr(body, 'seek') and hasattr(body, 'tell'):
+             body.seek(0, 2)
+             self.headers['Content-Length'] = str(body.tell())
+             body.seek(0, 0)
+-        elif body is not None:
++        else:
+             self.headers['Content-Length'] = str(len(body))
+ 
+     def prepare_auth(self, auth):
+diff --git a/requests/packages/urllib3/_collections.py b/requests/packages/urllib3/_collections.py
+index a052b1d..2553941 100644
+--- a/requests/packages/urllib3/_collections.py
++++ b/requests/packages/urllib3/_collections.py
+@@ -4,7 +4,11 @@
+ # This module is part of urllib3 and is released under
+ # the MIT License: http://www.opensource.org/licenses/mit-license.php
+ 
+-from collections import MutableMapping
++try:
++    # Python 3.3+
++    from collections.abc import MutableMapping
++except ImportError:  # pragma: no cover
++    from collections import MutableMapping
+ from threading import Lock
+ 
+ try: # Python 2.7+
+diff --git a/requests/packages/urllib3/connectionpool.py b/requests/packages/urllib3/connectionpool.py
+index 51c87f5..05a57b7 100644
+--- a/requests/packages/urllib3/connectionpool.py
++++ b/requests/packages/urllib3/connectionpool.py
+@@ -193,9 +193,11 @@ class HTTPConnectionPool(ConnectionPool, RequestMethods):
+         self.num_connections += 1
+         log.info("Starting new HTTP connection (%d): %s" %
+                  (self.num_connections, self.host))
+-        return HTTPConnection(host=self.host,
+-                              port=self.port,
+-                              strict=self.strict)
++        try:
++            return HTTPConnection(host=self.host, port=self.port, strict=self.strict)
++        except TypeError:
++            # Python 3.3+ removed the 'strict' argument from HTTPConnection.
++            return HTTPConnection(host=self.host, port=self.port)
+ 
+     def _get_conn(self, timeout=None):
+         """
+@@ -537,13 +539,16 @@ class HTTPSConnectionPool(HTTPConnectionPool):
+                 raise SSLError("Can't connect to HTTPS URL because the SSL "
+                                "module is not available.")
+ 
+-            return HTTPSConnection(host=self.host,
+-                                   port=self.port,
+-                                   strict=self.strict)
++            try:
++                return HTTPSConnection(host=self.host, port=self.port, strict=self.strict)
++            except TypeError:
++                # Python 3.3+ removed the 'strict' argument from HTTPSConnection.
++                return HTTPSConnection(host=self.host, port=self.port)
+ 
+-        connection = VerifiedHTTPSConnection(host=self.host,
+-                                             port=self.port,
+-                                             strict=self.strict)
++        try:
++            connection = VerifiedHTTPSConnection(host=self.host, port=self.port, strict=self.strict)
++        except TypeError:
++            connection = VerifiedHTTPSConnection(host=self.host, port=self.port)
+         connection.set_cert(key_file=self.key_file, cert_file=self.cert_file,
+                             cert_reqs=self.cert_reqs, ca_certs=self.ca_certs)
+ 

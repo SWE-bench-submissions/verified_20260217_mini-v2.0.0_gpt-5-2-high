@@ -1,0 +1,51 @@
+diff --git a/astropy/io/ascii/rst.py b/astropy/io/ascii/rst.py
+index abdeba8ef..d36eb4f74 100644
+--- a/astropy/io/ascii/rst.py
++++ b/astropy/io/ascii/rst.py
+@@ -57,10 +57,43 @@ class RST(FixedWidth):
+     data_class = SimpleRSTData
+     header_class = SimpleRSTHeader
+ 
+-    def __init__(self):
+-        super().__init__(delimiter_pad=None, bookend=False)
++    def __init__(self, col_starts=None, col_ends=None, header_rows=None):
++        super().__init__(
++            col_starts=col_starts,
++            col_ends=col_ends,
++            delimiter_pad=None,
++            bookend=False,
++            header_rows=header_rows,
++        )
++
++        # For RST simple tables, the input table layout is:
++        #
++        #   <border/position line>
++        #   <N header rows>
++        #   <border/position line>
++        #   <data rows>
++        #   <border/position line>
++        #
++        # so the first data row starts at: 2 + N.
++        self.data.start_line = len(self.header.header_rows) + 2
+ 
+     def write(self, lines):
+         lines = super().write(lines)
+-        lines = [lines[1]] + lines + [lines[1]]
++
++        # The fixed-width base writer outputs the header separator line
++        # (position_line) after all header rows, i.e. at index
++        # ``len(self.header.header_rows)``.  Use this to insert the required
++        # top and bottom table border lines.
++        if self.header.position_line is None or not lines:
++            return lines
++
++        border_idx = len(self.header.header_rows)
++        border_line = lines[border_idx]
++
++        # With no header rows, the base writer already includes the first
++        # border line; just add the final border line.
++        if border_idx == 0:
++            lines = lines + [border_line]
++        else:
++            lines = [border_line] + lines + [border_line]
+         return lines

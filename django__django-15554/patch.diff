@@ -1,0 +1,68 @@
+diff --git a/django/db/models/sql/datastructures.py b/django/db/models/sql/datastructures.py
+index 1edf040e82..06e09128e7 100644
+--- a/django/db/models/sql/datastructures.py
++++ b/django/db/models/sql/datastructures.py
+@@ -162,8 +162,35 @@ class Join:
+         return hash(self.identity)
+ 
+     def equals(self, other):
+-        # Ignore filtered_relation in equality check.
+-        return self.identity[:-1] == other.identity[:-1]
++        # The join type and table alias are intentionally ignored in equality
++        # checks (see Join.identity). However, a filtered relation changes the
++        # generated SQL (additional predicates in the ON clause) and must be
++        # taken into account when deciding whether an existing join can be
++        # reused.
++        if not isinstance(other, Join):
++            return False
++        if self.identity[:-1] != other.identity[:-1]:
++            return False
++
++        def filtered_relation_key(filtered_relation):
++            # Treat an empty filtered relation as unfiltered to preserve join
++            # reuse when no additional restriction is applied.
++            if filtered_relation is None or not filtered_relation.condition:
++                return None
++            # Ignore the user-facing alias and the runtime join path.
++            return filtered_relation.relation_name, filtered_relation.condition
++
++        self_key = filtered_relation_key(self.filtered_relation)
++        other_key = filtered_relation_key(other.filtered_relation)
++
++        # Prevent reusing an existing unfiltered join for a join that requires
++        # additional filtering in the ON clause.
++        if self_key is None and other_key is not None:
++            return False
++        if self_key is not None and other_key is not None:
++            return self_key == other_key
++        # Allow an unfiltered join request to reuse an existing filtered join.
++        return True
+ 
+     def demote(self):
+         new = self.relabeled_clone({})
+diff --git a/django/db/models/sql/query.py b/django/db/models/sql/query.py
+index 54f3258eac..6d6e6fe7bc 100644
+--- a/django/db/models/sql/query.py
++++ b/django/db/models/sql/query.py
+@@ -1040,9 +1040,18 @@ class Query(BaseExpression):
+             return reuse_alias
+ 
+         # No reuse is possible, so we need a new alias.
+-        alias, _ = self.table_alias(
+-            join.table_name, create=True, filtered_relation=join.filtered_relation
+-        )
++        if join.table_alias is not None and join.table_alias not in self.alias_map:
++            alias = join.table_alias
++            alias_list = self.table_map.get(join.table_name)
++            if alias_list:
++                alias_list.append(alias)
++            else:
++                self.table_map[join.table_name] = [alias]
++            self.alias_refcount[alias] = 1
++        else:
++            alias, _ = self.table_alias(
++                join.table_name, create=True, filtered_relation=join.filtered_relation
++            )
+         if join.join_type:
+             if self.alias_map[join.parent_alias].join_type == LOUTER or join.nullable:
+                 join_type = LOUTER

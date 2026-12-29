@@ -1,0 +1,118 @@
+diff --git a/sphinx/ext/autodoc/importer.py b/sphinx/ext/autodoc/importer.py
+index 1a8ea0973..6279d4201 100644
+--- a/sphinx/ext/autodoc/importer.py
++++ b/sphinx/ext/autodoc/importer.py
+@@ -9,6 +9,7 @@
+ """
+ 
+ import importlib
++import inspect as pyinspect
+ import traceback
+ import warnings
+ from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
+@@ -107,7 +108,26 @@ def import_object(modname: str, objpath: List[str], objtype: str = '',
+             parent = obj
+             logger.debug('[autodoc] getattr(_, %r)', attrname)
+             mangled_name = mangle(obj, attrname)
+-            obj = attrgetter(obj, mangled_name)
++            # classmethod can wrap other descriptors (for example: @classmethod @property).
++            # In that case, accessing it via getattr() will execute the descriptor and
++            # lose the original docstring.  Use inspect.getattr_static() to get the
++            # raw descriptor and unwrap it for documentation.
++            unwrapped = False
++            if isclass(obj):
++                try:
++                    static_obj = pyinspect.getattr_static(obj, mangled_name)
++                except Exception:
++                    static_obj = None
++
++                if isinstance(static_obj, classmethod):
++                    func = getattr(static_obj, '__func__', None)
++                    if (func is not None and not pyinspect.isroutine(func) and
++                            not isinstance(func, (classmethod, staticmethod))):
++                        obj = func
++                        unwrapped = True
++
++            if not unwrapped:
++                obj = attrgetter(obj, mangled_name)
+ 
+             try:
+                 logger.debug('[autodoc] => %r', obj)
+@@ -274,16 +294,35 @@ def get_class_members(subject: Any, objpath: List[str], attrgetter: Callable
+     # other members
+     for name in dir(subject):
+         try:
+-            value = attrgetter(subject, name)
++            unmangled = unmangle(subject, name)
++            if not unmangled or unmangled in members:
++                continue
++
++            # Prefer static access for classmethod-wrapped non-routine descriptors
++            # (for example: @classmethod @property) to avoid executing the descriptor
++            # during member discovery.
++            try:
++                static_obj = pyinspect.getattr_static(subject, name)
++            except Exception:
++                static_obj = None
++
++            if isinstance(static_obj, classmethod):
++                func = getattr(static_obj, '__func__', None)
++                if (func is not None and not pyinspect.isroutine(func) and
++                        not isinstance(func, (classmethod, staticmethod))):
++                    value = func
++                else:
++                    value = attrgetter(subject, name)
++            else:
++                value = attrgetter(subject, name)
++
+             if ismock(value):
+                 value = undecorate(value)
+ 
+-            unmangled = unmangle(subject, name)
+-            if unmangled and unmangled not in members:
+-                if name in obj_dict:
+-                    members[unmangled] = ObjectMember(unmangled, value, class_=subject)
+-                else:
+-                    members[unmangled] = ObjectMember(unmangled, value)
++            if name in obj_dict:
++                members[unmangled] = ObjectMember(unmangled, value, class_=subject)
++            else:
++                members[unmangled] = ObjectMember(unmangled, value)
+         except AttributeError:
+             continue
+ 
+diff --git a/sphinx/util/typing.py b/sphinx/util/typing.py
+index 4e1b184e0..80ff8e12a 100644
+--- a/sphinx/util/typing.py
++++ b/sphinx/util/typing.py
+@@ -33,8 +33,8 @@ else:
+             ref = _ForwardRef(self.arg)
+             return ref._eval_type(globalns, localns)
+ 
+-if sys.version_info > (3, 10):
+-    from types import Union as types_Union
++if sys.version_info >= (3, 10):
++    from types import UnionType as types_Union
+ else:
+     types_Union = None
+ 
+@@ -337,8 +337,8 @@ def _stringify_py37(annotation: Any) -> str:
+     elif hasattr(annotation, '__origin__'):
+         # instantiated generic provided by a user
+         qualname = stringify(annotation.__origin__)
+-    elif types_Union and isinstance(annotation, types_Union):  # types.Union (for py3.10+)
+-        qualname = 'types.Union'
++    elif types_Union and isinstance(annotation, types_Union):  # types.UnionType (for py3.10+)
++        qualname = 'types.UnionType'
+     else:
+         # we weren't able to extract the base type, appending arguments would
+         # only make them appear twice
+@@ -358,7 +358,7 @@ def _stringify_py37(annotation: Any) -> str:
+             else:
+                 args = ', '.join(stringify(a) for a in annotation.__args__)
+                 return 'Union[%s]' % args
+-        elif qualname == 'types.Union':
++        elif qualname == 'types.UnionType':
+             if len(annotation.__args__) > 1 and None in annotation.__args__:
+                 args = ' | '.join(stringify(a) for a in annotation.__args__ if a)
+                 return 'Optional[%s]' % args

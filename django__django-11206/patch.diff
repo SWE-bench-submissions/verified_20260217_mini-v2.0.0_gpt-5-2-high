@@ -1,0 +1,39 @@
+diff --git a/django/utils/numberformat.py b/django/utils/numberformat.py
+index 88b35fc435..17a5d8dacd 100644
+--- a/django/utils/numberformat.py
++++ b/django/utils/numberformat.py
+@@ -29,7 +29,33 @@ def format(number, decimal_sep, decimal_pos=None, grouping=0, thousand_sep='',
+     if isinstance(number, Decimal):
+         # Format values with more than 200 digits (an arbitrary cutoff) using
+         # scientific notation to avoid high memory usage in {:f}'.format().
+-        _, digits, exponent = number.as_tuple()
++        number_sign, digits, exponent = number.as_tuple()
++
++        # When a fixed number of decimal positions is requested and the Decimal
++        # value is smaller than 1, avoid scientific notation (triggered by the
++        # cutoff above). Instead, build a bounded-length fixed-point
++        # representation, truncating/padding the fractional part to decimal_pos.
++        if (
++            decimal_pos is not None and exponent < 0 and
++            abs(exponent) + len(digits) > 200 and -exponent >= len(digits)
++        ):
++            sign = '-' if number_sign else ''
++            if decimal_pos == 0:
++                return sign + '0'
++
++            zeros_before = -exponent - len(digits)
++            if zeros_before >= decimal_pos:
++                dec_part = '0' * decimal_pos
++            else:
++                needed = decimal_pos - zeros_before
++                # Only materialize as many digits as are required.
++                taken = digits[:needed]
++                dec_digits = ''.join(str(d) for d in taken)
++                if len(taken) < needed:
++                    dec_digits += '0' * (needed - len(taken))
++                dec_part = ('0' * zeros_before) + dec_digits
++            return sign + '0' + decimal_sep + dec_part
++
+         if abs(exponent) + len(digits) > 200:
+             number = '{:e}'.format(number)
+             coefficient, exponent = number.split('e')

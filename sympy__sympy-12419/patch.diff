@@ -1,0 +1,103 @@
+diff --git a/sympy/assumptions/sathandlers.py b/sympy/assumptions/sathandlers.py
+index 61d62d04c..f32020d44 100644
+--- a/sympy/assumptions/sathandlers.py
++++ b/sympy/assumptions/sathandlers.py
+@@ -1,6 +1,12 @@
+ from __future__ import print_function, division
+ 
+-from collections import MutableMapping, defaultdict
++# ``MutableMapping`` was moved to ``collections.abc`` in Python 3.3 and
++# removed from ``collections`` in Python 3.11.
++try:
++    from collections.abc import MutableMapping
++except ImportError:  # pragma: no cover
++    from collections import MutableMapping
++from collections import defaultdict
+ 
+ from sympy.core import (Add, Mul, Pow, Integer, Number, NumberSymbol,)
+ from sympy.core.numbers import ImaginaryUnit
+diff --git a/sympy/concrete/summations.py b/sympy/concrete/summations.py
+index 372487664..313f57d90 100644
+--- a/sympy/concrete/summations.py
++++ b/sympy/concrete/summations.py
+@@ -855,6 +855,17 @@ def eval_sum(f, limits):
+     if a == b:
+         return f.subs(i, a)
+     if isinstance(f, Piecewise):
++        # If one of the Piecewise branches is guaranteed to apply over the
++        # whole summation range then we can drop the Piecewise wrapper.
++        #
++        # This commonly occurs in nested sums with KroneckerDelta where
++        # an inner deltasummation produces a Piecewise like
++        # Piecewise((expr, Interval(a, b).as_relational(i)), (0, True)).
++        if len(f.args) == 2 and f.args[1].cond == True:
++            from sympy.sets import Interval
++            full_range_cond = Interval(a, b).as_relational(i)
++            if f.args[0].cond == full_range_cond:
++                return eval_sum(f.args[0].expr, limits)
+         if not any(i in arg.args[1].free_symbols for arg in f.args):
+             # Piecewise conditions do not depend on the dummy summation variable,
+             # therefore we can fold:     Sum(Piecewise((e, c), ...), limits)
+diff --git a/sympy/core/basic.py b/sympy/core/basic.py
+index b992b45c2..83eff46e8 100644
+--- a/sympy/core/basic.py
++++ b/sympy/core/basic.py
+@@ -1,6 +1,12 @@
+ """Base class for all the objects in SymPy"""
+ from __future__ import print_function, division
+-from collections import Mapping
++
++# ``Mapping`` was moved to ``collections.abc`` in Python 3.3 and removed from
++# ``collections`` in Python 3.11.
++try:
++    from collections.abc import Mapping
++except ImportError:  # pragma: no cover
++    from collections import Mapping
+ 
+ from .assumptions import BasicMeta, ManagedProperties
+ from .cache import cacheit
+diff --git a/sympy/matrices/expressions/matexpr.py b/sympy/matrices/expressions/matexpr.py
+index b4d759836..686e2e05d 100644
+--- a/sympy/matrices/expressions/matexpr.py
++++ b/sympy/matrices/expressions/matexpr.py
+@@ -7,6 +7,7 @@
+ from sympy.core.compatibility import range
+ from sympy.core.sympify import SympifyError, sympify
+ from sympy.functions import conjugate, adjoint
++from sympy.functions.special.tensor_functions import KroneckerDelta
+ from sympy.matrices import ShapeError
+ from sympy.simplify import simplify
+ 
+@@ -476,10 +477,10 @@ def conjugate(self):
+         return self
+ 
+     def _entry(self, i, j):
+-        if i == j:
+-            return S.One
+-        else:
+-            return S.Zero
++        # For symbolic indices we must not evaluate to 0/1 using Python
++        # equality. Using KroneckerDelta keeps the expression symbolic and also
++        # evaluates automatically for numeric indices.
++        return KroneckerDelta(i, j)
+ 
+     def _eval_determinant(self):
+         return S.One
+diff --git a/sympy/plotting/plot.py b/sympy/plotting/plot.py
+index 664602d6b..495b1cc59 100644
+--- a/sympy/plotting/plot.py
++++ b/sympy/plotting/plot.py
+@@ -25,7 +25,12 @@
+ from __future__ import print_function, division
+ 
+ import inspect
+-from collections import Callable
++# ``Callable`` was moved to ``collections.abc`` in Python 3.3 and removed from
++# ``collections`` in Python 3.11.
++try:
++    from collections.abc import Callable
++except ImportError:  # pragma: no cover
++    from collections import Callable
+ import warnings
+ import sys
+ 

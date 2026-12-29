@@ -1,0 +1,120 @@
+diff --git a/django/db/backends/base/schema.py b/django/db/backends/base/schema.py
+index 09785e8586..27d746b567 100644
+--- a/django/db/backends/base/schema.py
++++ b/django/db/backends/base/schema.py
+@@ -434,6 +434,15 @@ class BaseDatabaseSchemaEditor:
+ 
+     # Actions
+ 
++    def _is_implicit_m2m(self, field):
++        """Return True if the field uses an auto-created intermediary model.
++
++        During migrations, an explicit ManyToManyField(through=...) may have
++        its through model stored as an unresolved string reference.
++        """
++        through = getattr(getattr(field, "remote_field", None), "through", None)
++        return bool(getattr(getattr(through, "_meta", None), "auto_created", False))
++
+     def create_model(self, model):
+         """
+         Create a table and any accompanying indexes or unique constraints for
+@@ -450,14 +459,14 @@ class BaseDatabaseSchemaEditor:
+ 
+         # Make M2M tables
+         for field in model._meta.local_many_to_many:
+-            if field.remote_field.through._meta.auto_created:
++            if self._is_implicit_m2m(field):
+                 self.create_model(field.remote_field.through)
+ 
+     def delete_model(self, model):
+         """Delete a model from the database."""
+         # Handle auto-created intermediary models
+         for field in model._meta.local_many_to_many:
+-            if field.remote_field.through._meta.auto_created:
++            if self._is_implicit_m2m(field):
+                 self.delete_model(field.remote_field.through)
+ 
+         # Delete the table
+@@ -630,7 +639,7 @@ class BaseDatabaseSchemaEditor:
+         involve adding a table instead (for M2M fields).
+         """
+         # Special-case implicit M2M tables
+-        if field.many_to_many and field.remote_field.through._meta.auto_created:
++        if field.many_to_many and self._is_implicit_m2m(field):
+             return self.create_model(field.remote_field.through)
+         # Get the column's definition
+         definition, params = self.column_sql(model, field, include_default=True)
+@@ -704,7 +713,7 @@ class BaseDatabaseSchemaEditor:
+         but for M2Ms may involve deleting a table.
+         """
+         # Special-case implicit M2M tables
+-        if field.many_to_many and field.remote_field.through._meta.auto_created:
++        if field.many_to_many and self._is_implicit_m2m(field):
+             return self.delete_model(field.remote_field.through)
+         # It might not actually have a column behind it
+         if field.db_parameters(connection=self.connection)["type"] is None:
+@@ -759,8 +768,8 @@ class BaseDatabaseSchemaEditor:
+             and (
+                 old_field.remote_field.through
+                 and new_field.remote_field.through
+-                and old_field.remote_field.through._meta.auto_created
+-                and new_field.remote_field.through._meta.auto_created
++                and self._is_implicit_m2m(old_field)
++                and self._is_implicit_m2m(new_field)
+             )
+         ):
+             return self._alter_many_to_many(model, old_field, new_field, strict)
+@@ -770,8 +779,8 @@ class BaseDatabaseSchemaEditor:
+             and (
+                 old_field.remote_field.through
+                 and new_field.remote_field.through
+-                and not old_field.remote_field.through._meta.auto_created
+-                and not new_field.remote_field.through._meta.auto_created
++                and not self._is_implicit_m2m(old_field)
++                and not self._is_implicit_m2m(new_field)
+             )
+         ):
+             # Both sides have through models; this is a no-op.
+diff --git a/django/db/backends/sqlite3/schema.py b/django/db/backends/sqlite3/schema.py
+index 6c106ae868..4a4fd67fa4 100644
+--- a/django/db/backends/sqlite3/schema.py
++++ b/django/db/backends/sqlite3/schema.py
+@@ -258,7 +258,7 @@ class DatabaseSchemaEditor(BaseDatabaseSchemaEditor):
+             # Remove any implicit M2M tables
+             if (
+                 delete_field.many_to_many
+-                and delete_field.remote_field.through._meta.auto_created
++                and self._is_implicit_m2m(delete_field)
+             ):
+                 return self.delete_model(delete_field.remote_field.through)
+         # Work inside a new app registry
+@@ -403,7 +403,7 @@ class DatabaseSchemaEditor(BaseDatabaseSchemaEditor):
+         # M2M fields are a special case
+         if field.many_to_many:
+             # For implicit M2M tables, delete the auto-created table
+-            if field.remote_field.through._meta.auto_created:
++            if self._is_implicit_m2m(field):
+                 self.delete_model(field.remote_field.through)
+             # For explicit "through" M2M fields, do nothing
+         elif (
+@@ -470,14 +470,18 @@ class DatabaseSchemaEditor(BaseDatabaseSchemaEditor):
+                 if not remote_field.many_to_many:
+                     if remote_field.field_name == new_field.name:
+                         related_models.add(remote_field.related_model)
+-                elif new_field.primary_key and remote_field.through._meta.auto_created:
++                elif new_field.primary_key and getattr(
++                    getattr(remote_field.through, "_meta", None),
++                    "auto_created",
++                    False,
++                ):
+                     related_models.add(remote_field.through)
+             if new_field.primary_key:
+                 for many_to_many in opts.many_to_many:
+                     # Ignore self-relationship since the table was already rebuilt.
+                     if many_to_many.related_model == model:
+                         continue
+-                    if many_to_many.remote_field.through._meta.auto_created:
++                    if self._is_implicit_m2m(many_to_many):
+                         related_models.add(many_to_many.remote_field.through)
+             for related_model in related_models:
+                 self._remake_table(related_model)

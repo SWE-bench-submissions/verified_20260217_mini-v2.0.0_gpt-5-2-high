@@ -1,0 +1,84 @@
+diff --git a/astropy/timeseries/core.py b/astropy/timeseries/core.py
+index c279f35f8..f7eee5331 100644
+--- a/astropy/timeseries/core.py
++++ b/astropy/timeseries/core.py
+@@ -54,35 +54,56 @@ class BaseTimeSeries(QTable):
+     # are all present, we toggle this to False
+     _required_columns_relax = False
+ 
++
+     def _check_required_columns(self):
+ 
+         if not self._required_columns_enabled:
+             return
+ 
+-        if self._required_columns is not None:
+-
+-            if self._required_columns_relax:
+-                required_columns = self._required_columns[:len(self.colnames)]
+-            else:
+-                required_columns = self._required_columns
+-
+-            plural = 's' if len(required_columns) > 1 else ''
+-
+-            if not self._required_columns_relax and len(self.colnames) == 0:
+-
+-                raise ValueError("{} object is invalid - expected '{}' "
+-                                 "as the first column{} but time series has no columns"
+-                                 .format(self.__class__.__name__, required_columns[0], plural))
+-
+-            elif self.colnames[:len(required_columns)] != required_columns:
+-
+-                raise ValueError("{} object is invalid - expected '{}' "
+-                                 "as the first column{} but found '{}'"
+-                                 .format(self.__class__.__name__, required_columns[0], plural, self.colnames[0]))
++        if self._required_columns is None:
++            return
+ 
+-            if (self._required_columns_relax
+-                    and self._required_columns == self.colnames[:len(self._required_columns)]):
+-                self._required_columns_relax = False
++        if self._required_columns_relax:
++            required_columns = self._required_columns[:len(self.colnames)]
++        else:
++            required_columns = self._required_columns
++
++        def _format_columns(cols):
++            return ", ".join(f"'{c}'" for c in cols)
++
++        # When _required_columns_relax is False, the required columns must all be
++        # present (and in the correct order) at the start of the table.  When it
++        # is True, we allow a temporary state where only a prefix of required
++        # columns is present, but we still validate any present required columns.
++        if not self._required_columns_relax and len(self.colnames) == 0:
++            raise ValueError(
++                f"{self.__class__.__name__} object is invalid - expected required "
++                f"column(s) {_format_columns(required_columns)} as the first columns "
++                "but time series has no columns"
++            )
++
++        for idx, required in enumerate(required_columns):
++            if idx >= len(self.colnames):
++                # This can only occur when _required_columns_relax is False.
++                missing = required_columns[idx:]
++                plural = 's' if len(missing) > 1 else ''
++                raise ValueError(
++                    f"{self.__class__.__name__} object is invalid - missing required "
++                    f"column{plural} {_format_columns(missing)}"
++                )
++
++            found = self.colnames[idx]
++            if found != required:
++                raise ValueError(
++                    f"{self.__class__.__name__} object is invalid - expected column "
++                    f"'{required}' at index {idx} but found '{found}'"
++                )
++
++        if (
++            self._required_columns_relax
++            and self._required_columns == self.colnames[: len(self._required_columns)]
++        ):
++            self._required_columns_relax = False
+ 
+     @contextmanager
+     def _delay_required_column_checks(self):

@@ -1,0 +1,26 @@
+diff --git a/sphinx/domains/python.py b/sphinx/domains/python.py
+index 79d7e4f46..bb49f188d 100644
+--- a/sphinx/domains/python.py
++++ b/sphinx/domains/python.py
+@@ -1224,6 +1224,21 @@ class PythonDomain(Domain):
+             if mod.docname == docname:
+                 del self.modules[modname]
+ 
++    def process_field_xref(self, pnode: pending_xref) -> None:
++        """Attach scope information to cross-references in field lists.
++
++        Cross-references created from info fields (for example ``:type:``,
++        ``:param:``, and ``:rtype:``) should resolve in the same way as
++        explicit Python cross-reference roles by taking the current
++        ``py:module`` and ``py:class`` context into account.
++        """
++        modname = self.env.ref_context.get('py:module')
++        classname = self.env.ref_context.get('py:class')
++        if modname is not None:
++            pnode['py:module'] = modname
++        if classname is not None:
++            pnode['py:class'] = classname
++
+     def merge_domaindata(self, docnames: List[str], otherdata: Dict) -> None:
+         # XXX check duplicates?
+         for fullname, obj in otherdata['objects'].items():

@@ -1,0 +1,45 @@
+diff --git a/django/db/backends/base/schema.py b/django/db/backends/base/schema.py
+index f2ca8c8df9..fcbe7e5994 100644
+--- a/django/db/backends/base/schema.py
++++ b/django/db/backends/base/schema.py
+@@ -494,6 +494,10 @@ class BaseDatabaseSchemaEditor:
+         self.execute(index.remove_sql(model, self))
+ 
+     def rename_index(self, model, old_index, new_index):
++        # Renaming an index to the same name is a no-op on Django's side, and
++        # some databases (e.g. PostgreSQL) error when asked to do so.
++        if old_index.name == new_index.name:
++            return
+         if self.connection.features.can_rename_index:
+             self.execute(
+                 self._rename_index_sql(model, old_index.name, new_index.name),
+diff --git a/django/db/migrations/operations/models.py b/django/db/migrations/operations/models.py
+index d17232e4ec..913466d230 100644
+--- a/django/db/migrations/operations/models.py
++++ b/django/db/migrations/operations/models.py
+@@ -967,7 +967,24 @@ class RenameIndex(IndexOperation):
+ 
+     def database_backwards(self, app_label, schema_editor, from_state, to_state):
+         if self.old_fields:
+-            # Backward operation with unnamed index is a no-op.
++            model = to_state.apps.get_model(app_label, self.model_name)
++            if not self.allow_migrate_model(schema_editor.connection.alias, model):
++                return
++
++            # Restore the original auto-generated index name for index_together.
++            columns = [
++                model._meta.get_field(field).column for field in self.old_fields
++            ]
++            old_index_name = schema_editor._create_index_name(
++                model._meta.db_table,
++                columns,
++                suffix="_idx",
++            )
++            old_index = models.Index(fields=self.old_fields, name=old_index_name)
++
++            from_model_state = from_state.models[app_label, self.model_name_lower]
++            new_index = from_model_state.get_index_by_name(self.new_name)
++            schema_editor.rename_index(model, new_index, old_index)
+             return
+ 
+         self.new_name_lower, self.old_name_lower = (

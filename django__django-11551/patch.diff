@@ -1,0 +1,68 @@
+diff --git a/django/contrib/admin/checks.py b/django/contrib/admin/checks.py
+index f82c20c2f1..6c88c7f674 100644
+--- a/django/contrib/admin/checks.py
++++ b/django/contrib/admin/checks.py
+@@ -1,3 +1,4 @@
++from inspect import getattr_static
+ from itertools import chain
+ 
+ from django.apps import apps
+@@ -720,10 +721,38 @@ class ModelAdminChecks(BaseModelAdminChecks):
+             return []
+         elif hasattr(obj, item):
+             return []
+-        elif hasattr(obj.model, item):
++        else:
++            # Validate model fields without accessing model attributes first.
++            # Accessing descriptors (e.g. instance-only field descriptors) can
++            # raise exceptions or return None when evaluated on the model class.
+             try:
+                 field = obj.model._meta.get_field(item)
+             except FieldDoesNotExist:
++                # item isn't a model field. Check that it's a model attribute
++                # without invoking descriptors.
++                try:
++                    getattr_static(obj.model, item)
++                except AttributeError:
++                    # As a last resort, fall back to getattr() to allow for
++                    # dynamically provided attributes.
++                    try:
++                        getattr(obj.model, item)
++                    except AttributeError:
++                        return [
++                            checks.Error(
++                                "The value of '%s' refers to '%s', which is not a callable, "
++                                "an attribute of '%s', or an attribute or method on '%s.%s'." % (
++                                    label, item, obj.__class__.__name__,
++                                    obj.model._meta.app_label, obj.model._meta.object_name,
++                                ),
++                                obj=obj.__class__,
++                                id='admin.E108',
++                            )
++                        ]
++                    except Exception:
++                        # The attribute exists but evaluating it raised an
++                        # exception. It's still a valid list_display value.
++                        return []
+                 return []
+             else:
+                 if isinstance(field, models.ManyToManyField):
+@@ -735,18 +764,6 @@ class ModelAdminChecks(BaseModelAdminChecks):
+                         )
+                     ]
+                 return []
+-        else:
+-            return [
+-                checks.Error(
+-                    "The value of '%s' refers to '%s', which is not a callable, "
+-                    "an attribute of '%s', or an attribute or method on '%s.%s'." % (
+-                        label, item, obj.__class__.__name__,
+-                        obj.model._meta.app_label, obj.model._meta.object_name,
+-                    ),
+-                    obj=obj.__class__,
+-                    id='admin.E108',
+-                )
+-            ]
+ 
+     def _check_list_display_links(self, obj):
+         """ Check that list_display_links is a unique subset of list_display.

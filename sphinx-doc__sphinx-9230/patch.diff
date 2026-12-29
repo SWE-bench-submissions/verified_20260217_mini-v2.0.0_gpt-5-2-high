@@ -1,0 +1,84 @@
+diff --git a/sphinx/util/docfields.py b/sphinx/util/docfields.py
+index 3a3367ebe..87f1376b2 100644
+--- a/sphinx/util/docfields.py
++++ b/sphinx/util/docfields.py
+@@ -9,6 +9,7 @@
+     :license: BSD, see LICENSE for details.
+ """
+ 
++import re
+ from typing import TYPE_CHECKING, Any, Dict, List, Tuple, Type, Union, cast
+ 
+ from docutils import nodes
+@@ -22,6 +23,62 @@ if TYPE_CHECKING:
+     from sphinx.directive import ObjectDescription
+ 
+ 
++_TYPED_FIELD_NAME_RE = re.compile(r'^\*{0,2}[^\s,]+(\s*,\s*\*{0,2}[^\s,]+)*$')
++
++
++def _split_typed_field_argument(fieldarg: str) -> Tuple[str, str]:
++    """Split a typed field argument into ``(type, name)``.
++
++    Sphinx supports syntax like ``:param SomeClass foo:`` where the field
++    argument contains both a type and a parameter name.
++
++    The historical parser split the argument at the first whitespace
++    character, but type expressions often contain whitespace themselves (for
++    example: ``dict(str, str)``).  To support these, this function looks for a
++    whitespace that is outside of parentheses/brackets/braces and that yields a
++    plausible parameter name (or comma-separated list of names).
++    """
++    fieldarg = fieldarg.strip()
++    if not fieldarg:
++        raise ValueError
++
++    # Collect candidate split positions: whitespace outside of any brackets.
++    stack: List[str] = []
++    candidates: List[int] = []
++    in_ws = False
++
++    for i, ch in enumerate(fieldarg):
++        if ch in '([{<':
++            stack.append(ch)
++        elif ch in ')]}>':
++            if stack:
++                top = stack[-1]
++                if (top, ch) in {('(', ')'), ('[', ']'), ('{', '}'), ('<', '>')}:
++                    stack.pop()
++
++        if ch.isspace() and not stack:
++            if not in_ws:
++                candidates.append(i)
++                in_ws = True
++        else:
++            in_ws = False
++
++    if not candidates:
++        raise ValueError
++
++    # Choose the first split where the RHS looks like a name (or list of
++    # names).  This keeps behavior for ``:param int a, b:`` while allowing
++    # whitespace inside type expressions.
++    for pos in candidates:
++        lhs = fieldarg[:pos].strip()
++        rhs = fieldarg[pos:].strip()
++        if lhs and rhs and _TYPED_FIELD_NAME_RE.match(rhs):
++            return lhs, rhs
++
++    # Fall back to the historical behavior.
++    return fieldarg.split(None, 1)
++
++
+ def _is_single_paragraph(node: nodes.field_body) -> bool:
+     """True if the node only contains one paragraph (and system messages)."""
+     if len(node) == 0:
+@@ -298,7 +355,7 @@ class DocFieldTransformer:
+             # also support syntax like ``:param type name:``
+             if typedesc.is_typed:
+                 try:
+-                    argtype, argname = fieldarg.split(None, 1)
++                    argtype, argname = _split_typed_field_argument(fieldarg)
+                 except ValueError:
+                     pass
+                 else:

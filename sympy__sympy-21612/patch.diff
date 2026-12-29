@@ -1,0 +1,20 @@
+diff --git a/sympy/printing/str.py b/sympy/printing/str.py
+index c3fdcdd435..5dfece1b6e 100644
+--- a/sympy/printing/str.py
++++ b/sympy/printing/str.py
+@@ -358,7 +358,14 @@ def apow(i):
+         if not b:
+             return sign + '*'.join(a_str)
+         elif len(b) == 1:
+-            return sign + '*'.join(a_str) + "/" + b_str[0]
++            # If the (single) denominator prints as a fraction, we must
++            # parenthesize it to keep the output unambiguous and
++            # round-trippable through sympify, e.g. avoid printing x/1/y
++            # instead of x/(1/y).
++            den = b_str[0]
++            if '/' in den and not den.startswith('('):
++                den = "(%s)" % den
++            return sign + '*'.join(a_str) + "/" + den
+         else:
+             return sign + '*'.join(a_str) + "/(%s)" % '*'.join(b_str)
+ 

@@ -1,0 +1,64 @@
+diff --git a/src/_pytest/mark/structures.py b/src/_pytest/mark/structures.py
+index 800a25c92..33f8b4019 100644
+--- a/src/_pytest/mark/structures.py
++++ b/src/_pytest/mark/structures.py
+@@ -356,11 +356,57 @@ class MarkDecorator:
+ 
+ 
+ def get_unpacked_marks(obj: object) -> Iterable[Mark]:
+-    """Obtain the unpacked marks that are stored on an object."""
++    """Obtain the unpacked marks that are stored on an object.
++
++    When *obj* is a class, marks can be inherited from multiple base classes.
++    In that case, normal Python attribute lookup (``getattr(cls, 'pytestmark')``)
++    would only return the marks from the first base class that defines the
++    attribute, silently dropping marks defined in other bases.
++
++    To avoid this, we merge marks from all classes in the MRO.
++    """
++
++    if inspect.isclass(obj):
++        # Collect raw ``pytestmark`` values from all classes in the MRO.
++        #
++        # We use ``__dict__`` to avoid normal attribute lookup, which would stop
++        # at the first class that defines the attribute.
++        #
++        # Note that mark decorators historically "flatten" inherited marks into
++        # subclasses by copying the Mark objects into the subclass' ``pytestmark``
++        # list. When we merge across the MRO this can lead to duplicates, so we
++        # deduplicate by *object identity*.
++        mark_values: List[object] = [
++            cls.__dict__["pytestmark"]
++            for cls in obj.__mro__
++            if "pytestmark" in cls.__dict__
++        ]
++
++        # Fallback for non-standard implementations (for example, a custom
++        # metaclass property) which might provide ``pytestmark`` dynamically.
++        if not mark_values:
++            mark_values = [getattr(obj, "pytestmark", [])]
++
++        marks: List[Mark] = []
++        for value in mark_values:
++            mark_list = value
++            if not isinstance(mark_list, list):
++                mark_list = [mark_list]
++            marks.extend(normalize_mark_list(mark_list))
++
++        seen: Set[int] = set()
++        for mark in marks:
++            key = id(mark)
++            if key in seen:
++                continue
++            seen.add(key)
++            yield mark
++        return
++
+     mark_list = getattr(obj, "pytestmark", [])
+     if not isinstance(mark_list, list):
+         mark_list = [mark_list]
+-    return normalize_mark_list(mark_list)
++    yield from normalize_mark_list(mark_list)
+ 
+ 
+ def normalize_mark_list(

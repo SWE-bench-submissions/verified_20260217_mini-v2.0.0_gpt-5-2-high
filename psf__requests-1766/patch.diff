@@ -1,0 +1,56 @@
+diff --git a/requests/auth.py b/requests/auth.py
+index a3de123..40bb335 100644
+--- a/requests/auth.py
++++ b/requests/auth.py
+@@ -16,7 +16,7 @@ import logging
+ from base64 import b64encode
+ 
+ from .compat import urlparse, str
+-from .utils import parse_dict_header
++from .utils import parse_dict_header, parse_list_header
+ 
+ log = logging.getLogger(__name__)
+ 
+@@ -120,17 +120,27 @@ class HTTPDigestAuth(AuthBase):
+         s += os.urandom(8)
+ 
+         cnonce = (hashlib.sha1(s).hexdigest()[:16])
+-        noncebit = "%s:%s:%s:%s:%s" % (nonce, ncvalue, cnonce, qop, HA2)
++        # The server can send a list of qop values in the challenge.
++        # Prefer 'auth' as it is the only qop we currently implement.
++        qop_value = None
++        if qop:
++            qop_list = parse_list_header(qop)
++            if 'auth' in qop_list:
++                qop_value = 'auth'
++            elif 'auth-int' in qop_list:
++                # XXX handle auth-int.
++                return None
++            else:
++                return None
++
+         if _algorithm == 'MD5-SESS':
+             HA1 = hash_utf8('%s:%s:%s' % (HA1, nonce, cnonce))
+ 
+-        if qop is None:
++        if qop_value is None:
+             respdig = KD(HA1, "%s:%s" % (nonce, HA2))
+-        elif qop == 'auth' or 'auth' in qop.split(','):
+-            respdig = KD(HA1, noncebit)
+         else:
+-            # XXX handle auth-int.
+-            return None
++            noncebit = "%s:%s:%s:%s:%s" % (nonce, ncvalue, cnonce, qop_value, HA2)
++            respdig = KD(HA1, noncebit)
+ 
+         self.last_nonce = nonce
+ 
+@@ -144,7 +154,7 @@ class HTTPDigestAuth(AuthBase):
+         if entdig:
+             base += ', digest="%s"' % entdig
+         if qop:
+-            base += ', qop=auth, nc=%s, cnonce="%s"' % (ncvalue, cnonce)
++            base += ', qop="%s", nc=%s, cnonce="%s"' % (qop_value, ncvalue, cnonce)
+ 
+         return 'Digest %s' % (base)
+ 

@@ -1,0 +1,21 @@
+diff --git a/sklearn/feature_extraction/text.py b/sklearn/feature_extraction/text.py
+index bb5a9d646..0fd22758a 100644
+--- a/sklearn/feature_extraction/text.py
++++ b/sklearn/feature_extraction/text.py
+@@ -130,10 +130,13 @@ def strip_accents_unicode(s):
+         ASCII equivalent.
+     """
+     normalized = unicodedata.normalize('NFKD', s)
+-    if normalized == s:
++    # The normalization step is required to split accented characters into
++    # their base character and a separate combining diacritical mark, but
++    # it can also be a no-op when the string is already in NFKD form.
++    # In that case, we still want to strip combining characters if any.
++    if normalized == s and not any(unicodedata.combining(c) for c in s):
+         return s
+-    else:
+-        return ''.join([c for c in normalized if not unicodedata.combining(c)])
++    return ''.join(c for c in normalized if not unicodedata.combining(c))
+ 
+ 
+ def strip_accents_ascii(s):

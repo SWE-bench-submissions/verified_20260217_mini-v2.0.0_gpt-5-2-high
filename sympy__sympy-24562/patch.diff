@@ -1,0 +1,19 @@
+diff --git a/sympy/core/numbers.py b/sympy/core/numbers.py
+index 52f7ea45ad..aaf80567d5 100644
+--- a/sympy/core/numbers.py
++++ b/sympy/core/numbers.py
+@@ -1627,6 +1627,14 @@ def __new__(cls, p, q=None, gcd=None):
+ 
+         if not isinstance(p, SYMPY_INTS):
+             p = Rational(p)
++            # Avoid Python-level string repetition when the denominator is a
++            # string (e.g. Rational('0.5', '100')).
++            #
++            # Here we need to scale the denominator by p.q (an int). For
++            # strings, ``*=`` would repeat the string rather than multiply a
++            # numeric value.
++            if isinstance(q, str):
++                q = Rational(q)
+             q *= p.q
+             p = p.p
+         else:

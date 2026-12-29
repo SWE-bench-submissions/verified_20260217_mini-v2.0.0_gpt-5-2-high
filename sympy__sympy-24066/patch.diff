@@ -1,0 +1,153 @@
+diff --git a/sympy/physics/units/unitsystem.py b/sympy/physics/units/unitsystem.py
+index 3daf84c108..38d85710ce 100644
+--- a/sympy/physics/units/unitsystem.py
++++ b/sympy/physics/units/unitsystem.py
+@@ -149,13 +149,31 @@ def get_dimensional_expr(self, expr):
+             return self.get_quantity_dimension(expr).name
+         return S.One
+ 
++
+     def _collect_factor_and_dimension(self, expr):
+         """
+         Return tuple with scale factor expression and dimension expression.
+         """
++        def _canonicalize_dimension(dim):
++            """Return a canonical Dimension instance.
++
++            In particular, normalize all dimensionless dimensions to
++            ``Dimension(1)``.
++            """
++            dimsys = self.get_dimension_system()
++            try:
++                if dimsys.is_dimensionless(dim):
++                    return Dimension(1)
++            except TypeError:
++                # Some Dimension instances (e.g. those involving unevaluated
++                # functions) cannot be reduced to dimensional dependencies.
++                # In that case, keep the original dimension.
++                pass
++            return dim
++
+         from sympy.physics.units import Quantity
+         if isinstance(expr, Quantity):
+-            return expr.scale_factor, expr.dimension
++            return expr.scale_factor, _canonicalize_dimension(expr.dimension)
+         elif isinstance(expr, Mul):
+             factor = 1
+             dimension = Dimension(1)
+@@ -163,39 +181,105 @@ def _collect_factor_and_dimension(self, expr):
+                 arg_factor, arg_dim = self._collect_factor_and_dimension(arg)
+                 factor *= arg_factor
+                 dimension *= arg_dim
+-            return factor, dimension
++            return factor, _canonicalize_dimension(dimension)
+         elif isinstance(expr, Pow):
+             factor, dim = self._collect_factor_and_dimension(expr.base)
+             exp_factor, exp_dim = self._collect_factor_and_dimension(expr.exp)
+             if self.get_dimension_system().is_dimensionless(exp_dim):
+                 exp_dim = 1
+-            return factor ** exp_factor, dim ** (exp_factor * exp_dim)
++            return factor ** exp_factor, _canonicalize_dimension(dim ** (exp_factor * exp_dim))
+         elif isinstance(expr, Add):
+             factor, dim = self._collect_factor_and_dimension(expr.args[0])
+             for addend in expr.args[1:]:
+                 addend_factor, addend_dim = \
+                     self._collect_factor_and_dimension(addend)
+-                if dim != addend_dim:
++                if not self.get_dimension_system().equivalent_dims(dim, addend_dim):
+                     raise ValueError(
+                         'Dimension of "{}" is {}, '
+                         'but it should be {}'.format(
+                             addend, addend_dim, dim))
+                 factor += addend_factor
+-            return factor, dim
++            return factor, _canonicalize_dimension(dim)
+         elif isinstance(expr, Derivative):
+             factor, dim = self._collect_factor_and_dimension(expr.args[0])
+             for independent, count in expr.variable_count:
+                 ifactor, idim = self._collect_factor_and_dimension(independent)
+                 factor /= ifactor**count
+                 dim /= idim**count
+-            return factor, dim
++            return factor, _canonicalize_dimension(dim)
+         elif isinstance(expr, Function):
+-            fds = [self._collect_factor_and_dimension(
+-                arg) for arg in expr.args]
+-            return (expr.func(*(f[0] for f in fds)),
+-                    *(d[1] for d in fds))
++            dimsys = self.get_dimension_system()
++
++            fds = [self._collect_factor_and_dimension(arg) for arg in expr.args]
++            func_factor = expr.func(*(f for f, _ in fds))
++            arg_dims = [d for _, d in fds]
++
++            # Functions that preserve the dimension of their argument.
++            from sympy.functions.elementary.complexes import Abs, conjugate, re, im
++            if expr.func in (Abs, conjugate, re, im):
++                if len(arg_dims) != 1:
++                    raise ValueError(
++                        'Dimension of "{}" could not be determined'.format(expr))
++                return func_factor, _canonicalize_dimension(arg_dims[0])
++
++            # Functions that require dimensionless arguments and return a
++            # dimensionless value.
++            from sympy.functions.elementary.exponential import ExpBase, log
++            from sympy.functions.elementary.trigonometric import (
++                TrigonometricFunction, InverseTrigonometricFunction)
++            from sympy.functions.elementary.hyperbolic import (
++                HyperbolicFunction, InverseHyperbolicFunction)
++
++            dimensionless_output = isinstance(
++                expr,
++                (ExpBase, log,
++                 TrigonometricFunction, InverseTrigonometricFunction,
++                 HyperbolicFunction, InverseHyperbolicFunction)
++            )
++
++            if dimensionless_output:
++                # For (inverse) trigonometric functions, accept arguments
++                # having dimensions of angle as well.
++                trig_like = isinstance(expr, (TrigonometricFunction, InverseTrigonometricFunction))
++                for arg_dim in arg_dims:
++                    if trig_like:
++                        deps = dimsys.get_dimensional_dependencies(arg_dim)
++                        if deps not in ({}, {Dimension('angle'): 1}):
++                            raise ValueError(
++                                'Dimension of "{}" is {}, '
++                                'but it should be {}'.format(
++                                    expr, arg_dim, Dimension(1)))
++                    else:
++                        if not dimsys.is_dimensionless(arg_dim):
++                            raise ValueError(
++                                'Dimension of "{}" is {}, '
++                                'but it should be {}'.format(
++                                    expr, arg_dim, Dimension(1)))
++                return func_factor, Dimension(1)
++
++            # Fallback behaviour for other functions:
++            # - If all arguments are dimensionless, return dimensionless.
++            # - Otherwise, for single-argument functions, propagate the
++            #   argument's dimension.
++            # - For multi-argument functions, require dimension agreement and
++            #   propagate that dimension.
++            try:
++                if all(dimsys.is_dimensionless(d) for d in arg_dims):
++                    return func_factor, Dimension(1)
++            except TypeError:
++                pass
++
++            if len(arg_dims) == 1:
++                return func_factor, _canonicalize_dimension(arg_dims[0])
++
++            dim0 = arg_dims[0]
++            for d in arg_dims[1:]:
++                if not dimsys.equivalent_dims(dim0, d):
++                    raise ValueError(
++                        'Dimension of "{}" could not be determined'.format(expr))
++            return func_factor, _canonicalize_dimension(dim0)
+         elif isinstance(expr, Dimension):
+-            return S.One, expr
++            return S.One, _canonicalize_dimension(expr)
+         else:
+             return expr, Dimension(1)
+ 

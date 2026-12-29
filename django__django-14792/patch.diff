@@ -1,0 +1,164 @@
+diff --git a/django/db/backends/mysql/operations.py b/django/db/backends/mysql/operations.py
+index 89730cee29..585b223426 100644
+--- a/django/db/backends/mysql/operations.py
++++ b/django/db/backends/mysql/operations.py
+@@ -1,4 +1,5 @@
+ import uuid
++import re
+ 
+ from django.conf import settings
+ from django.db.backends.base.operations import BaseDatabaseOperations
+@@ -6,6 +7,25 @@ from django.utils import timezone
+ from django.utils.encoding import force_str
+ 
+ 
++_ETC_GMT_OFFSET_RE = re.compile(r'^Etc/GMT(?P<sign>[+-])(?P<hours>\d{1,2})$')
++
++
++def _convert_etc_gmt_to_offset(tzname):
++    """Convert 'Etc/GMT-10' style names to fixed UTC offsets ('+10')."""
++    match = _ETC_GMT_OFFSET_RE.match(tzname)
++    if not match:
++        return tzname
++    sign = '+' if match.group('sign') == '-' else '-'
++    return f"{sign}{match.group('hours')}"
++
++
++def _strip_utc_gmt_prefix(tzname):
++    for prefix in ('UTC', 'GMT'):
++        if tzname.startswith(prefix) and len(tzname) > len(prefix) and tzname[len(prefix)] in '+-':
++            return tzname[len(prefix):]
++    return tzname
++
++
+ class DatabaseOperations(BaseDatabaseOperations):
+     compiler_module = "django.db.backends.mysql.compiler"
+ 
+@@ -76,10 +96,9 @@ class DatabaseOperations(BaseDatabaseOperations):
+             return "DATE(%s)" % (field_name)
+ 
+     def _prepare_tzname_delta(self, tzname):
+-        if '+' in tzname:
+-            return tzname[tzname.find('+'):]
+-        elif '-' in tzname:
+-            return tzname[tzname.find('-'):]
++        tzname = _strip_utc_gmt_prefix(_convert_etc_gmt_to_offset(tzname))
++        if tzname.startswith(('+', '-')):
++            return tzname
+         return tzname
+ 
+     def _convert_field_to_tz(self, field_name, tzname):
+diff --git a/django/db/backends/oracle/operations.py b/django/db/backends/oracle/operations.py
+index 4cfc7da070..39c04ce1ae 100644
+--- a/django/db/backends/oracle/operations.py
++++ b/django/db/backends/oracle/operations.py
+@@ -1,5 +1,6 @@
+ import datetime
+ import uuid
++import re
+ from functools import lru_cache
+ 
+ from django.conf import settings
+@@ -18,6 +19,25 @@ from .base import Database
+ from .utils import BulkInsertMapper, InsertVar, Oracle_datetime
+ 
+ 
++_ETC_GMT_OFFSET_RE = re.compile(r'^Etc/GMT(?P<sign>[+-])(?P<hours>\d{1,2})$')
++
++
++def _convert_etc_gmt_to_offset(tzname):
++    """Convert 'Etc/GMT-10' style names to fixed UTC offsets ('+10')."""
++    match = _ETC_GMT_OFFSET_RE.match(tzname)
++    if not match:
++        return tzname
++    sign = '+' if match.group('sign') == '-' else '-'
++    return f"{sign}{match.group('hours')}"
++
++
++def _strip_utc_gmt_prefix(tzname):
++    for prefix in ('UTC', 'GMT'):
++        if tzname.startswith(prefix) and len(tzname) > len(prefix) and tzname[len(prefix)] in '+-':
++            return tzname[len(prefix):]
++    return tzname
++
++
+ class DatabaseOperations(BaseDatabaseOperations):
+     # Oracle uses NUMBER(5), NUMBER(11), and NUMBER(19) for integer fields.
+     # SmallIntegerField uses NUMBER(11) instead of NUMBER(5), which is used by
+@@ -108,10 +128,9 @@ END;
+     _tzname_re = _lazy_re_compile(r'^[\w/:+-]+$')
+ 
+     def _prepare_tzname_delta(self, tzname):
+-        if '+' in tzname:
+-            return tzname[tzname.find('+'):]
+-        elif '-' in tzname:
+-            return tzname[tzname.find('-'):]
++        tzname = _strip_utc_gmt_prefix(_convert_etc_gmt_to_offset(tzname))
++        if tzname.startswith(('+', '-')):
++            return tzname
+         return tzname
+ 
+     def _convert_field_to_tz(self, field_name, tzname):
+diff --git a/django/db/backends/postgresql/operations.py b/django/db/backends/postgresql/operations.py
+index 8d19872bea..e9ce261579 100644
+--- a/django/db/backends/postgresql/operations.py
++++ b/django/db/backends/postgresql/operations.py
+@@ -1,9 +1,36 @@
+ from psycopg2.extras import Inet
+ 
++import re
++
+ from django.conf import settings
+ from django.db.backends.base.operations import BaseDatabaseOperations
+ 
+ 
++_ETC_GMT_OFFSET_RE = re.compile(r'^Etc/GMT(?P<sign>[+-])(?P<hours>\d{1,2})$')
++
++
++def _convert_etc_gmt_to_offset(tzname):
++    """
++    Convert time zone names like 'Etc/GMT-10' into their corresponding
++    fixed offsets ('+10').
++
++    The 'Etc/GMT' zone names use POSIX sign conventions (reversed).
++    """
++    match = _ETC_GMT_OFFSET_RE.match(tzname)
++    if not match:
++        return tzname
++    sign = '+' if match.group('sign') == '-' else '-'
++    return f"{sign}{match.group('hours')}"
++
++
++def _strip_utc_gmt_prefix(tzname):
++    """Drop 'UTC'/'GMT' prefixes from fixed-offset tzname strings."""
++    for prefix in ('UTC', 'GMT'):
++        if tzname.startswith(prefix) and len(tzname) > len(prefix) and tzname[len(prefix)] in '+-':
++            return tzname[len(prefix):]
++    return tzname
++
++
+ class DatabaseOperations(BaseDatabaseOperations):
+     cast_char_field_without_max_length = 'varchar'
+     explain_prefix = 'EXPLAIN'
+@@ -44,10 +71,17 @@ class DatabaseOperations(BaseDatabaseOperations):
+         return "DATE_TRUNC('%s', %s)" % (lookup_type, field_name)
+ 
+     def _prepare_tzname_delta(self, tzname):
+-        if '+' in tzname:
+-            return tzname.replace('+', '-')
+-        elif '-' in tzname:
+-            return tzname.replace('-', '+')
++        """Prepare a time zone name for use with PostgreSQL's AT TIME ZONE.
++
++        PostgreSQL uses POSIX sign conventions for numeric UTC offsets. Don't
++        apply the sign inversion to IANA time zone names that contain "+" or
++        "-" as part of their identifier (e.g. "Etc/GMT-10").
++        """
++        tzname = _strip_utc_gmt_prefix(_convert_etc_gmt_to_offset(tzname))
++        if tzname.startswith('+'):
++            return '-' + tzname[1:]
++        elif tzname.startswith('-'):
++            return '+' + tzname[1:]
+         return tzname
+ 
+     def _convert_field_to_tz(self, field_name, tzname):

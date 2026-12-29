@@ -1,0 +1,50 @@
+diff --git a/django/db/models/sql/query.py b/django/db/models/sql/query.py
+index d69c24419b..6f63fa65be 100644
+--- a/django/db/models/sql/query.py
++++ b/django/db/models/sql/query.py
+@@ -1666,6 +1666,13 @@ class Query(BaseExpression):
+             filter_expr = (filter_lhs, OuterRef(filter_rhs.name))
+         # Generate the inner query.
+         query = Query(self.model)
++        # Preserve filtered relations so lookups against FilteredRelation
++        # aliases (added via QuerySet.annotate()) can be resolved when building
++        # filters for the subquery.
++        query._filtered_relations = {
++            alias: filtered_relation.clone()
++            for alias, filtered_relation in self._filtered_relations.items()
++        }
+         query.add_filter(filter_expr)
+         query.clear_ordering(True)
+         # Try to have as simple as possible subquery -> trim leading joins from
+@@ -2127,22 +2134,26 @@ class Query(BaseExpression):
+             alias = lookup_tables[trimmed_paths]
+             self.unref_alias(alias)
+         # The path.join_field is a Rel, lets get the other side's field
+-        join_field = path.join_field.field
++        m2m_path = path
++        join_field = m2m_path.join_field.field
+         # Build the filter prefix.
+         paths_in_prefix = trimmed_paths
+         trimmed_prefix = []
+-        for name, path in names_with_path:
+-            if paths_in_prefix - len(path) < 0:
++        for name, paths in names_with_path:
++            if paths_in_prefix - len(paths) < 0:
+                 break
+             trimmed_prefix.append(name)
+-            paths_in_prefix -= len(path)
++            paths_in_prefix -= len(paths)
+         trimmed_prefix.append(
+             join_field.foreign_related_fields[0].name)
+         trimmed_prefix = LOOKUP_SEP.join(trimmed_prefix)
+         # Lets still see if we can trim the first join from the inner query
+         # (that is, self). We can't do this for LEFT JOINs because we would
+         # miss those rows that have nothing on the outer side.
+-        if self.alias_map[lookup_tables[trimmed_paths + 1]].join_type != LOUTER:
++        if (
++            self.alias_map[lookup_tables[trimmed_paths + 1]].join_type != LOUTER
++            and m2m_path.filtered_relation is None
++        ):
+             select_fields = [r[0] for r in join_field.related_fields]
+             select_alias = lookup_tables[trimmed_paths + 1]
+             self.unref_alias(lookup_tables[trimmed_paths])

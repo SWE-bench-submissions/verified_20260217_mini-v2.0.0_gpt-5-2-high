@@ -1,0 +1,23 @@
+diff --git a/django/db/migrations/serializer.py b/django/db/migrations/serializer.py
+index 27b5cbd379..be0b0c3067 100644
+--- a/django/db/migrations/serializer.py
++++ b/django/db/migrations/serializer.py
+@@ -120,6 +120,18 @@ class EnumSerializer(BaseSerializer):
+     def serialize(self):
+         enum_class = self.value.__class__
+         module = enum_class.__module__
++        # Serialize Enum members by name rather than value.
++        #
++        # Values may be translated/lazy (e.g. gettext_lazy()), or otherwise
++        # change over time. Using the member name is stable and avoids
++        # migrations failing to import old Enum values.
++        #
++        # For pseudo-members (e.g. combined enum.Flag values), fall back to
++        # value-based serialization as they may not be present in __members__.
++        member_name = self.value.name
++        if member_name is not None and member_name in enum_class.__members__:
++            imports = {'import %s' % module}
++            return "%s.%s[%r]" % (module, enum_class.__name__, member_name), imports
+         v_string, v_imports = serializer_factory(self.value.value).serialize()
+         imports = {'import %s' % module, *v_imports}
+         return "%s.%s(%s)" % (module, enum_class.__name__, v_string), imports

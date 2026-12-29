@@ -1,0 +1,144 @@
+diff --git a/lib/matplotlib/backend_bases.py b/lib/matplotlib/backend_bases.py
+index 4f5cd61dbe..25dd2c52b3 100644
+--- a/lib/matplotlib/backend_bases.py
++++ b/lib/matplotlib/backend_bases.py
+@@ -1698,8 +1698,8 @@ class FigureCanvasBase:
+         self._is_saving = False
+         if figure is None:
+             figure = Figure()
+-        figure.set_canvas(self)
+         self.figure = figure
++        figure.set_canvas(self)
+         self.manager = None
+         self.widgetlock = widgets.LockDraw()
+         self._button = None  # the button pressed
+diff --git a/lib/matplotlib/figure.py b/lib/matplotlib/figure.py
+index 10a4072328..961be8d58d 100644
+--- a/lib/matplotlib/figure.py
++++ b/lib/matplotlib/figure.py
+@@ -2889,7 +2889,16 @@ None}, default: None
+         """
+         self.canvas = canvas
+ 
+-    @_docstring.interpd
++        # Interactive helpers (e.g. draggable legends/annotations) keep canvas
++        # references for event callbacks.  When a figure is unpickled or
++        # attached to a different backend, it gets re-attached to a new canvas;
++        # rebind those helpers to the new canvas.
++        for artist in self.findobj(
++                lambda a: getattr(a, '_draggable', None) is not None):
++            draggable = getattr(artist, '_draggable', None)
++            set_canvas = getattr(draggable, '_set_canvas', None)
++            if set_canvas is not None:
++                set_canvas(canvas)
+     def figimage(self, X, xo=0, yo=0, alpha=None, norm=None, cmap=None,
+                  vmin=None, vmax=None, origin=None, resize=False, **kwargs):
+         """
+diff --git a/lib/matplotlib/offsetbox.py b/lib/matplotlib/offsetbox.py
+index 1dee8a23d9..4a57089136 100644
+--- a/lib/matplotlib/offsetbox.py
++++ b/lib/matplotlib/offsetbox.py
+@@ -1502,15 +1502,50 @@ class DraggableBase:
+ 
+     def __init__(self, ref_artist, use_blit=False):
+         self.ref_artist = ref_artist
++        self._use_blit_requested = use_blit
+         if not ref_artist.pickable():
+             ref_artist.set_picker(True)
+         self.got_artist = False
+-        self.canvas = self.ref_artist.figure.canvas
+-        self._use_blit = use_blit and self.canvas.supports_blit
++        self.canvas = None
++        self._use_blit = False
++        self.cids = []
++        self._set_canvas(getattr(self.ref_artist.figure, 'canvas', None))
++
++    def __getstate__(self):
++        state = self.__dict__.copy()
++        # Canvases are backend-specific and may not be picklable (e.g. Qt).
++        # Callback ids and transient dragging state are also not meaningful
++        # across sessions.
++        for key in [
++                'canvas', 'cids', '_c1', 'background',
++                'got_artist', 'mouse_x', 'mouse_y', '_use_blit']:
++            state.pop(key, None)
++        return state
++
++    def __setstate__(self, state):
++        self.__dict__.update(state)
++        # Re-initialize transient state and (re)attach to the current canvas.
++        self.got_artist = False
++        self.canvas = None
++        self._use_blit = False
++        self.cids = []
++        fig = getattr(self.ref_artist, 'figure', None)
++        self._set_canvas(getattr(fig, 'canvas', None) if fig is not None else None)
++
++    def _set_canvas(self, canvas):
++        """(Re)connect to *canvas* and set up event callbacks."""
++        if canvas is getattr(self, 'canvas', None) and getattr(self, 'cids', []):
++            return
++        self.disconnect()  # Disconnect from the previous canvas (if any).
++        self.canvas = canvas
++        self.cids = []
++        if canvas is None:
++            self._use_blit = False
++            return
++        self._use_blit = self._use_blit_requested and canvas.supports_blit
+         self.cids = [
+-            self.canvas.callbacks._connect_picklable(
+-                'pick_event', self.on_pick),
+-            self.canvas.callbacks._connect_picklable(
++            canvas.callbacks._connect_picklable('pick_event', self.on_pick),
++            canvas.callbacks._connect_picklable(
+                 'button_release_event', self.on_release),
+         ]
+ 
+@@ -1548,28 +1583,35 @@ class DraggableBase:
+         if self._check_still_parented() and self.got_artist:
+             self.finalize_offset()
+             self.got_artist = False
+-            self.canvas.mpl_disconnect(self._c1)
++            if hasattr(self, '_c1'):
++                self.canvas.mpl_disconnect(self._c1)
++                del self._c1
+ 
+             if self._use_blit:
+                 self.ref_artist.set_animated(False)
+ 
+     def _check_still_parented(self):
+-        if self.ref_artist.figure is None:
++        fig = self.ref_artist.figure
++        if fig is None:
+             self.disconnect()
+             return False
+-        else:
+-            return True
++        canvas = getattr(fig, 'canvas', None)
++        if canvas is not None and canvas is not getattr(self, 'canvas', None):
++            self._set_canvas(canvas)
++        return True
+ 
+     def disconnect(self):
+         """Disconnect the callbacks."""
+-        for cid in self.cids:
+-            self.canvas.mpl_disconnect(cid)
+-        try:
+-            c1 = self._c1
+-        except AttributeError:
+-            pass
+-        else:
+-            self.canvas.mpl_disconnect(c1)
++        canvas = getattr(self, 'canvas', None)
++        if canvas is not None:
++            for cid in getattr(self, 'cids', []) or []:
++                canvas.mpl_disconnect(cid)
++        self.cids = []
++        c1 = getattr(self, '_c1', None)
++        if c1 is not None and canvas is not None:
++            canvas.mpl_disconnect(c1)
++        if hasattr(self, '_c1'):
++            del self._c1
+ 
+     def save_offset(self):
+         pass

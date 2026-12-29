@@ -1,0 +1,43 @@
+diff --git a/django/db/models/sql/query.py b/django/db/models/sql/query.py
+index 35f3c5e1ea..14e2c1b0de 100644
+--- a/django/db/models/sql/query.py
++++ b/django/db/models/sql/query.py
+@@ -1701,9 +1701,37 @@ class Query(BaseExpression):
+         saner null handling, and is easier for the backend's optimizer to
+         handle.
+         """
++        def bump_outer_ref(value):
++            """Increase the nesting level of any OuterRef() in *value*.
++
++            split_exclude() introduces an extra subquery level. Any OuterRef()
++            used in the original exclude() clause must keep referring to the
++            same outer query, rather than being resolved against the
++            intermediate subquery.
++            """
++            if isinstance(value, OuterRef):
++                return OuterRef(value)
++            if isinstance(value, (list, tuple)):
++                return value.__class__(bump_outer_ref(v) for v in value)
++            if hasattr(value, 'get_source_expressions') and hasattr(value, 'set_source_expressions'):
++                source_expressions = value.get_source_expressions()
++                if not source_expressions:
++                    return value
++                new_expressions = [bump_outer_ref(v) for v in source_expressions]
++                if new_expressions == source_expressions:
++                    return value
++                clone = value.copy()
++                clone.set_source_expressions(new_expressions)
++                return clone
++            return value
++
+         filter_lhs, filter_rhs = filter_expr
+-        if isinstance(filter_rhs, F):
++        if isinstance(filter_rhs, OuterRef):
++            filter_expr = (filter_lhs, bump_outer_ref(filter_rhs))
++        elif isinstance(filter_rhs, F):
+             filter_expr = (filter_lhs, OuterRef(filter_rhs.name))
++        else:
++            filter_expr = (filter_lhs, bump_outer_ref(filter_rhs))
+         # Generate the inner query.
+         query = Query(self.model)
+         query._filtered_relations = self._filtered_relations

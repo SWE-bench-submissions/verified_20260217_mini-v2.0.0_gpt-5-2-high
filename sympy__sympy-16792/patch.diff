@@ -1,0 +1,218 @@
+diff --git a/sympy/utilities/autowrap.py b/sympy/utilities/autowrap.py
+index bd6afb12d..323baba40 100644
+--- a/sympy/utilities/autowrap.py
++++ b/sympy/utilities/autowrap.py
+@@ -412,6 +412,7 @@ def _partition_args(self, args):
+         py_returns = []
+         py_locals = []
+         py_inferred = {}
++        arg_names = {a.name for a in args}
+         for arg in args:
+             if isinstance(arg, OutputArgument):
+                 py_returns.append(arg)
+@@ -428,7 +429,8 @@ def _partition_args(self, args):
+                 sym_dims = [(i, d) for (i, d) in enumerate(dims) if
+                             isinstance(d, Symbol)]
+                 for (i, d) in sym_dims:
+-                    py_inferred[d] = (arg.name, i)
++                    if d in arg_names:
++                        py_inferred[d] = (arg.name, i)
+         for arg in args:
+             if arg.name in py_inferred:
+                 py_inferred[arg] = py_inferred.pop(arg.name)
+diff --git a/sympy/utilities/codegen.py b/sympy/utilities/codegen.py
+index f0befb2bd..166826f49 100644
+--- a/sympy/utilities/codegen.py
++++ b/sympy/utilities/codegen.py
+@@ -717,11 +717,28 @@ def routine(self, name, expr, argument_sequence=None, global_vars=None):
+         arg_list.extend(output_args)
+ 
+         if argument_sequence is not None:
+-            # if the user has supplied IndexedBase instances, we'll accept that
++            # If the user has supplied IndexedBase instances, we'll accept that.
++            # Preserve array dimensional metadata for arguments even if they do
++            # not appear in the expression. This is important for wrapper
++            # generation (e.g. Cython) where array-ness impacts the C signature.
+             new_sequence = []
++            array_arg_metadata = {}
+             for arg in argument_sequence:
+                 if isinstance(arg, IndexedBase):
+-                    new_sequence.append(arg.label)
++                    label = arg.label
++                    new_sequence.append(label)
++                    shape = getattr(arg, 'shape', None)
++                    if shape:
++                        dims = [(S.Zero, d - 1) for d in shape]
++                    else:
++                        # IndexedBase implies an array argument; if no explicit
++                        # shape is given, assume a 1D array.
++                        dims = [(S.Zero, S.Zero)]
++                    array_arg_metadata[label] = {'dimensions': dims}
++                elif isinstance(arg, MatrixSymbol):
++                    new_sequence.append(arg)
++                    dims = [(S.Zero, d - 1) for d in arg.shape]
++                    array_arg_metadata[arg] = {'dimensions': dims}
+                 else:
+                     new_sequence.append(arg)
+             argument_sequence = new_sequence
+@@ -739,7 +756,15 @@ def routine(self, name, expr, argument_sequence=None, global_vars=None):
+                 try:
+                     new_args.append(name_arg_dict[symbol])
+                 except KeyError:
+-                    new_args.append(InputArgument(symbol))
++                    metadata = array_arg_metadata.get(symbol, {})
++                    # In case a MatrixSymbol was supplied directly (and thus
++                    # kept in the argument sequence), infer dimensions from the
++                    # symbol itself.
++                    if not metadata and isinstance(symbol, MatrixSymbol):
++                        metadata = {
++                            'dimensions': [(S.Zero, d - 1) for d in symbol.shape]
++                        }
++                    new_args.append(InputArgument(symbol, **metadata))
+             arg_list = new_args
+ 
+         return Routine(name, arg_list, return_val, local_vars, global_vars)
+@@ -1380,11 +1405,28 @@ def routine(self, name, expr, argument_sequence, global_vars):
+             arg_list.append(InputArgument(symbol))
+ 
+         if argument_sequence is not None:
+-            # if the user has supplied IndexedBase instances, we'll accept that
++            # If the user has supplied IndexedBase instances, we'll accept that.
++            # Preserve array dimensional metadata for arguments even if they do
++            # not appear in the expression. This is important for wrapper
++            # generation (e.g. Cython) where array-ness impacts the C signature.
+             new_sequence = []
++            array_arg_metadata = {}
+             for arg in argument_sequence:
+                 if isinstance(arg, IndexedBase):
+-                    new_sequence.append(arg.label)
++                    label = arg.label
++                    new_sequence.append(label)
++                    shape = getattr(arg, 'shape', None)
++                    if shape:
++                        dims = [(S.Zero, d - 1) for d in shape]
++                    else:
++                        # IndexedBase implies an array argument; if no explicit
++                        # shape is given, assume a 1D array.
++                        dims = [(S.Zero, S.Zero)]
++                    array_arg_metadata[label] = {'dimensions': dims}
++                elif isinstance(arg, MatrixSymbol):
++                    new_sequence.append(arg)
++                    dims = [(S.Zero, d - 1) for d in arg.shape]
++                    array_arg_metadata[arg] = {'dimensions': dims}
+                 else:
+                     new_sequence.append(arg)
+             argument_sequence = new_sequence
+@@ -1402,7 +1444,15 @@ def routine(self, name, expr, argument_sequence, global_vars):
+                 try:
+                     new_args.append(name_arg_dict[symbol])
+                 except KeyError:
+-                    new_args.append(InputArgument(symbol))
++                    metadata = array_arg_metadata.get(symbol, {})
++                    # In case a MatrixSymbol was supplied directly (and thus
++                    # kept in the argument sequence), infer dimensions from the
++                    # symbol itself.
++                    if not metadata and isinstance(symbol, MatrixSymbol):
++                        metadata = {
++                            'dimensions': [(S.Zero, d - 1) for d in symbol.shape]
++                        }
++                    new_args.append(InputArgument(symbol, **metadata))
+             arg_list = new_args
+ 
+         return Routine(name, arg_list, return_vals, local_vars, global_vars)
+@@ -1588,11 +1638,28 @@ def routine(self, name, expr, argument_sequence, global_vars):
+             arg_list.append(InputArgument(symbol))
+ 
+         if argument_sequence is not None:
+-            # if the user has supplied IndexedBase instances, we'll accept that
++            # If the user has supplied IndexedBase instances, we'll accept that.
++            # Preserve array dimensional metadata for arguments even if they do
++            # not appear in the expression. This is important for wrapper
++            # generation (e.g. Cython) where array-ness impacts the C signature.
+             new_sequence = []
++            array_arg_metadata = {}
+             for arg in argument_sequence:
+                 if isinstance(arg, IndexedBase):
+-                    new_sequence.append(arg.label)
++                    label = arg.label
++                    new_sequence.append(label)
++                    shape = getattr(arg, 'shape', None)
++                    if shape:
++                        dims = [(S.Zero, d - 1) for d in shape]
++                    else:
++                        # IndexedBase implies an array argument; if no explicit
++                        # shape is given, assume a 1D array.
++                        dims = [(S.Zero, S.Zero)]
++                    array_arg_metadata[label] = {'dimensions': dims}
++                elif isinstance(arg, MatrixSymbol):
++                    new_sequence.append(arg)
++                    dims = [(S.Zero, d - 1) for d in arg.shape]
++                    array_arg_metadata[arg] = {'dimensions': dims}
+                 else:
+                     new_sequence.append(arg)
+             argument_sequence = new_sequence
+@@ -1610,7 +1677,15 @@ def routine(self, name, expr, argument_sequence, global_vars):
+                 try:
+                     new_args.append(name_arg_dict[symbol])
+                 except KeyError:
+-                    new_args.append(InputArgument(symbol))
++                    metadata = array_arg_metadata.get(symbol, {})
++                    # In case a MatrixSymbol was supplied directly (and thus
++                    # kept in the argument sequence), infer dimensions from the
++                    # symbol itself.
++                    if not metadata and isinstance(symbol, MatrixSymbol):
++                        metadata = {
++                            'dimensions': [(S.Zero, d - 1) for d in symbol.shape]
++                        }
++                    new_args.append(InputArgument(symbol, **metadata))
+             arg_list = new_args
+ 
+         return Routine(name, arg_list, return_vals, local_vars, global_vars)
+@@ -1819,11 +1894,28 @@ def routine(self, name, expr, argument_sequence, global_vars):
+             arg_list.append(InputArgument(symbol))
+ 
+         if argument_sequence is not None:
+-            # if the user has supplied IndexedBase instances, we'll accept that
++            # If the user has supplied IndexedBase instances, we'll accept that.
++            # Preserve array dimensional metadata for arguments even if they do
++            # not appear in the expression. This is important for wrapper
++            # generation (e.g. Cython) where array-ness impacts the C signature.
+             new_sequence = []
++            array_arg_metadata = {}
+             for arg in argument_sequence:
+                 if isinstance(arg, IndexedBase):
+-                    new_sequence.append(arg.label)
++                    label = arg.label
++                    new_sequence.append(label)
++                    shape = getattr(arg, 'shape', None)
++                    if shape:
++                        dims = [(S.Zero, d - 1) for d in shape]
++                    else:
++                        # IndexedBase implies an array argument; if no explicit
++                        # shape is given, assume a 1D array.
++                        dims = [(S.Zero, S.Zero)]
++                    array_arg_metadata[label] = {'dimensions': dims}
++                elif isinstance(arg, MatrixSymbol):
++                    new_sequence.append(arg)
++                    dims = [(S.Zero, d - 1) for d in arg.shape]
++                    array_arg_metadata[arg] = {'dimensions': dims}
+                 else:
+                     new_sequence.append(arg)
+             argument_sequence = new_sequence
+@@ -1841,7 +1933,15 @@ def routine(self, name, expr, argument_sequence, global_vars):
+                 try:
+                     new_args.append(name_arg_dict[symbol])
+                 except KeyError:
+-                    new_args.append(InputArgument(symbol))
++                    metadata = array_arg_metadata.get(symbol, {})
++                    # In case a MatrixSymbol was supplied directly (and thus
++                    # kept in the argument sequence), infer dimensions from the
++                    # symbol itself.
++                    if not metadata and isinstance(symbol, MatrixSymbol):
++                        metadata = {
++                            'dimensions': [(S.Zero, d - 1) for d in symbol.shape]
++                        }
++                    new_args.append(InputArgument(symbol, **metadata))
+             arg_list = new_args
+ 
+         return Routine(name, arg_list, return_vals, local_vars, global_vars)

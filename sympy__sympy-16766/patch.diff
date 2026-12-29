@@ -1,0 +1,19 @@
+diff --git a/sympy/printing/pycode.py b/sympy/printing/pycode.py
+index a3f031073..5f89f91ae 100644
+--- a/sympy/printing/pycode.py
++++ b/sympy/printing/pycode.py
+@@ -283,6 +283,14 @@ def _print_Sum(self, expr):
+     def _print_ImaginaryUnit(self, expr):
+         return '1j'
+ 
++    def _print_Idx(self, expr):
++        return self._print(expr.label)
++
++    def _print_Indexed(self, expr):
++        inds = [self._print(i) for i in expr.indices]
++        # Use base.label to avoid needing a dedicated IndexedBase printer.
++        return "%s[%s]" % (self._print(expr.base.label), ", ".join(inds))
++
+     def _print_MatrixBase(self, expr):
+         name = expr.__class__.__name__
+         func = self.known_functions.get(name, name)

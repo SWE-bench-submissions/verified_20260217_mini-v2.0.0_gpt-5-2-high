@@ -1,0 +1,64 @@
+diff --git a/sphinx/pycode/ast.py b/sphinx/pycode/ast.py
+index 9bafff11c..53b2b0ab4 100644
+--- a/sphinx/pycode/ast.py
++++ b/sphinx/pycode/ast.py
+@@ -70,6 +70,17 @@ def unparse(node: Optional[ast.AST]) -> Optional[str]:
+ # a greatly cut-down version of `ast._Unparser`
+ class _UnparseVisitor(ast.NodeVisitor):
+ 
++    def __init__(self) -> None:
++        super().__init__()
++        # ``ast.Tuple`` nodes appear in several different syntactic contexts.
++        # When a tuple is used as an expression (for example, as a default
++        # value, function call argument, dict key, etc.), it needs parentheses
++        # to avoid being confused with a comma-separated list.
++        #
++        # But when a tuple is used *inside* a subscript (``obj[a, b]`` or
++        # ``typing.Tuple[int, str]``), parentheses must not be added.
++        self._in_subscript = False
++
+     def _visit_op(self, node: ast.AST) -> str:
+         return OPERATORS[node.__class__]
+     for _op in OPERATORS:
+@@ -166,17 +177,37 @@ class _UnparseVisitor(ast.NodeVisitor):
+         return "{" + ", ".join(self.visit(e) for e in node.elts) + "}"
+ 
+     def visit_Subscript(self, node: ast.Subscript) -> str:
+-        return "%s[%s]" % (self.visit(node.value), self.visit(node.slice))
++        # Tuple slices (ex. ``obj[a, b]`` or ``Tuple[int, str]``) must not be
++        # parenthesized.
++        old = self._in_subscript
++        self._in_subscript = True
++        try:
++            slice_ = self.visit(node.slice)
++        finally:
++            self._in_subscript = old
++
++        return "%s[%s]" % (self.visit(node.value), slice_)
+ 
+     def visit_UnaryOp(self, node: ast.UnaryOp) -> str:
+         return "%s %s" % (self.visit(node.op), self.visit(node.operand))
+ 
+     def visit_Tuple(self, node: ast.Tuple) -> str:
+-        if node.elts:
+-            return ", ".join(self.visit(e) for e in node.elts)
+-        else:
++        if not node.elts:
+             return "()"
+ 
++        elts = ", ".join(self.visit(e) for e in node.elts)
++
++        # Keep a trailing comma for single element tuples.
++        if len(node.elts) == 1:
++            elts += ","
++
++        if self._in_subscript:
++            # ``obj[a, b]`` and ``Tuple[int, str]``
++            return elts
++        else:
++            # ``(a, b)``
++            return "(%s)" % elts
++
+     if sys.version_info >= (3, 6):
+         def visit_Constant(self, node: ast.Constant) -> str:
+             if node.value is Ellipsis:

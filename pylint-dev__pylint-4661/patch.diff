@@ -1,0 +1,113 @@
+diff --git a/pylint/config/__init__.py b/pylint/config/__init__.py
+index 84774d0e..4b773b8c 100644
+--- a/pylint/config/__init__.py
++++ b/pylint/config/__init__.py
+@@ -56,34 +56,78 @@ __all__ = [
+ ]
+ 
+ USER_HOME = os.path.expanduser("~")
++
++
++def _get_xdg_data_home(user_home: str) -> str:
++    """Return the base directory to store pylint persistent data.
++
++    This follows the XDG Base Directory Specification.
++
++    The specification states that if XDG_DATA_HOME is not set, it defaults to
++    ``~/.local/share``.
++    """
++
++    xdg_data_home = os.environ.get("XDG_DATA_HOME")
++    if xdg_data_home:
++        # Be liberal in what we accept here: expand ~ and environment
++        # variables even if the specification recommends an absolute path.
++        return os.path.expanduser(os.path.expandvars(xdg_data_home))
++    return os.path.join(user_home, ".local", "share")
++
++
++def _get_default_pylint_home(user_home: str) -> str:
++    """Return default location for persistent pylint data."""
++
++    # If we cannot determine a user home directory, fall back to the historical
++    # behavior, which uses the current working directory.
++    if user_home == "~":
++        return ".pylint.d"
++    xdg_data_home = _get_xdg_data_home(user_home)
++    return os.path.join(xdg_data_home, "pylint")
++
++
+ if "PYLINTHOME" in os.environ:
+-    PYLINT_HOME = os.environ["PYLINTHOME"]
++    PYLINT_HOME = os.path.expanduser(os.path.expandvars(os.environ["PYLINTHOME"]))
+     if USER_HOME == "~":
+         USER_HOME = os.path.dirname(PYLINT_HOME)
+-elif USER_HOME == "~":
+-    PYLINT_HOME = ".pylint.d"
+ else:
+-    PYLINT_HOME = os.path.join(USER_HOME, ".pylint.d")
++    PYLINT_HOME = _get_default_pylint_home(USER_HOME)
++
++# Backward compatible location (used by pylint < XDG migration).
++#
++# We don't want to keep *writing* to this location, but it can be useful to read
++# it once so incremental/persistent mode doesn't lose state after upgrading.
++if USER_HOME == "~":
++    _LEGACY_PYLINT_HOME = ".pylint.d"
++else:
++    _LEGACY_PYLINT_HOME = os.path.join(USER_HOME, ".pylint.d")
+ 
+ 
+-def _get_pdata_path(base_name, recurs):
++def _get_pdata_path(base_name, recurs, pylint_home=PYLINT_HOME):
+     base_name = base_name.replace(os.sep, "_")
+-    return os.path.join(PYLINT_HOME, f"{base_name}{recurs}.stats")
++    return os.path.join(pylint_home, f"{base_name}{recurs}.stats")
+ 
+ 
+ def load_results(base):
+-    data_file = _get_pdata_path(base, 1)
+-    try:
+-        with open(data_file, "rb") as stream:
+-            return pickle.load(stream)
+-    except Exception:  # pylint: disable=broad-except
+-        return {}
++    candidates = [_get_pdata_path(base, 1)]
++    if "PYLINTHOME" not in os.environ and _LEGACY_PYLINT_HOME != PYLINT_HOME:
++        candidates.append(_get_pdata_path(base, 1, pylint_home=_LEGACY_PYLINT_HOME))
++
++    for data_file in candidates:
++        try:
++            with open(data_file, "rb") as stream:
++                return pickle.load(stream)
++        except FileNotFoundError:
++            continue
++        except Exception:  # pylint: disable=broad-except
++            return {}
++    return {}
+ 
+ 
+ def save_results(results, base):
+     if not os.path.exists(PYLINT_HOME):
+         try:
+-            os.mkdir(PYLINT_HOME)
++            os.makedirs(PYLINT_HOME, exist_ok=True)
+         except OSError:
+             print("Unable to create directory %s" % PYLINT_HOME, file=sys.stderr)
+     data_file = _get_pdata_path(base, 1)
+@@ -108,10 +152,14 @@ PYLINTRC = find_pylintrc()
+ ENV_HELP = (
+     """
+ The following environment variables are used:
++    * XDG_DATA_HOME
++    Base directory for user-specific data files. Used when PYLINTHOME is not set
++to determine where persistent data will be stored.
+     * PYLINTHOME
+     Path to the directory where persistent data for the run will be stored. If
+-not found, it defaults to ~/.pylint.d/ or .pylint.d (in the current working
+-directory).
++not found, it defaults to $XDG_DATA_HOME/pylint (or ~/.local/share/pylint when
++XDG_DATA_HOME is not set). If the user home directory cannot be determined, it
++falls back to .pylint.d in the current working directory.
+     * PYLINTRC
+     Path to the configuration file. See the documentation for the method used
+ to search for configuration file.

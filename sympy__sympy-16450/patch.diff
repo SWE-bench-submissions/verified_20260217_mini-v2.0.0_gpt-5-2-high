@@ -1,0 +1,31 @@
+diff --git a/sympy/simplify/simplify.py b/sympy/simplify/simplify.py
+index c6b511f20..da2b6dc71 100644
+--- a/sympy/simplify/simplify.py
++++ b/sympy/simplify/simplify.py
+@@ -205,7 +205,8 @@ def posify(eq):
+     symbols.
+ 
+     Any symbol that has positive=None will be replaced with a positive dummy
+-    symbol having the same name. This replacement will allow more symbolic
++    symbol having the same name and preserving other assumptions (e.g.
++    finite, integer, rational). This replacement will allow more symbolic
+     processing of expressions, especially those involving powers and
+     logarithms.
+ 
+@@ -251,8 +252,14 @@ def posify(eq):
+             eq[i] = e.subs(reps)
+         return f(eq), {r: s for s, r in reps.items()}
+ 
+-    reps = {s: Dummy(s.name, positive=True)
+-                 for s in eq.free_symbols if s.is_positive is None}
++    reps = {}
++    for s in eq.free_symbols:
++        if s.is_positive is None:
++            # Preserve the assumptions of ``s`` (e.g. finite=True) when
++            # creating the positive dummy replacement symbol.
++            asm = s.assumptions0.copy()
++            asm['positive'] = True
++            reps[s] = Dummy(s.name, **asm)
+     eq = eq.subs(reps)
+     return eq, {r: s for s, r in reps.items()}
+ 

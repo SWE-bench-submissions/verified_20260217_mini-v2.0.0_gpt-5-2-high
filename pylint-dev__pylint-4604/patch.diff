@@ -1,0 +1,36 @@
+diff --git a/pylint/checkers/variables.py b/pylint/checkers/variables.py
+index 3ddafd59..37ccbb88 100644
+--- a/pylint/checkers/variables.py
++++ b/pylint/checkers/variables.py
+@@ -1821,22 +1821,18 @@ class VariablesChecker(BaseChecker):
+         return False
+ 
+     def _store_type_annotation_node(self, type_annotation):
+-        """Given a type annotation, store all the name nodes it refers to"""
+-        if isinstance(type_annotation, astroid.Name):
+-            self._type_annotation_names.append(type_annotation.name)
+-            return
+-
+-        if not isinstance(type_annotation, astroid.Subscript):
+-            return
++        """Given a type annotation, store all the name nodes it refers to.
+ 
+-        if (
+-            isinstance(type_annotation.value, astroid.Attribute)
+-            and isinstance(type_annotation.value.expr, astroid.Name)
+-            and type_annotation.value.expr.name == TYPING_MODULE
+-        ):
+-            self._type_annotation_names.append(TYPING_MODULE)
++        This is used to avoid false positives for ``unused-import`` when an import
++        is only referenced in type annotations / type comments.
++        """
++        if not type_annotation:
+             return
+ 
++        # Collect all names from the annotation expression.
++        #
++        # For example, in ``abc.ABC`` the annotation node is an ``Attribute`` and
++        # we still need to consider ``abc`` as used.
+         self._type_annotation_names.extend(
+             annotation.name
+             for annotation in type_annotation.nodes_of_class(astroid.Name)

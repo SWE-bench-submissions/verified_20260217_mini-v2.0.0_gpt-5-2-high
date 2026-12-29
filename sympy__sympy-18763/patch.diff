@@ -1,0 +1,21 @@
+diff --git a/sympy/printing/latex.py b/sympy/printing/latex.py
+index 8743723ea0..7bd6cdbd81 100644
+--- a/sympy/printing/latex.py
++++ b/sympy/printing/latex.py
+@@ -698,7 +698,16 @@ def _print_Derivative(self, expr):
+ 
+     def _print_Subs(self, subs):
+         expr, old, new = subs.args
++        # When rendering the expression being substituted, we need to be
++        # careful about parenthesization. In particular, if ``expr`` is an
++        # Add (or has a leading negative sign), then output like
++        # ``3 \left. - x + y \right|_{x=1}`` is visually ambiguous.
++        #
++        # Prefer the conventional notation
++        # ``3 \left.\left(-x + y\right)\right|_{x=1}``.
+         latex_expr = self._print(expr)
++        if expr.is_Add or expr.is_Relational or _coeff_isneg(expr):
++            latex_expr = r"\left(%s\right)" % latex_expr
+         latex_old = (self._print(e) for e in old)
+         latex_new = (self._print(e) for e in new)
+         latex_subs = r'\\ '.join(

@@ -1,0 +1,65 @@
+diff --git a/django/template/library.py b/django/template/library.py
+index 20bc86dac8..b7c77c7462 100644
+--- a/django/template/library.py
++++ b/django/template/library.py
+@@ -251,6 +251,10 @@ def parse_bits(parser, bits, params, varargs, varkw, defaults,
+     args = []
+     kwargs = {}
+     unhandled_params = list(params)
++    # ``unhandled_kwargs`` tracks required keyword-only arguments so we can
++    # raise a useful error message for missing values. Keyword-only arguments
++    # with defaults are still valid keyword arguments and must not be treated
++    # as unexpected.
+     unhandled_kwargs = [
+         kwarg for kwarg in kwonly
+         if not kwonly_defaults or kwarg not in kwonly_defaults
+@@ -261,26 +265,34 @@ def parse_bits(parser, bits, params, varargs, varkw, defaults,
+         if kwarg:
+             # The kwarg was successfully extracted
+             param, value = kwarg.popitem()
+-            if param not in params and param not in unhandled_kwargs and varkw is None:
++            if param in kwargs:
++                # The keyword argument has already been supplied once
++                raise TemplateSyntaxError(
++                    "'%s' received multiple values for keyword argument '%s'" %
++                    (name, param)
++                )
++            if varkw is None and param not in params and param not in kwonly:
+                 # An unexpected keyword argument was supplied
+                 raise TemplateSyntaxError(
+                     "'%s' received unexpected keyword argument '%s'" %
+-                    (name, param))
+-            elif param in kwargs:
+-                # The keyword argument has already been supplied once
++                    (name, param)
++                )
++            if param in params and param not in unhandled_params:
++                # A positional argument was supplied and then also supplied
++                # again as a keyword argument.
+                 raise TemplateSyntaxError(
+                     "'%s' received multiple values for keyword argument '%s'" %
+-                    (name, param))
+-            else:
+-                # All good, record the keyword argument
+-                kwargs[str(param)] = value
+-                if param in unhandled_params:
+-                    # If using the keyword syntax for a positional arg, then
+-                    # consume it.
+-                    unhandled_params.remove(param)
+-                elif param in unhandled_kwargs:
+-                    # Same for keyword-only arguments
+-                    unhandled_kwargs.remove(param)
++                    (name, param)
++                )
++            # All good, record the keyword argument
++            kwargs[str(param)] = value
++            if param in unhandled_params:
++                # If using the keyword syntax for a positional arg, then
++                # consume it.
++                unhandled_params.remove(param)
++            elif param in unhandled_kwargs:
++                # Same for keyword-only arguments
++                unhandled_kwargs.remove(param)
+         else:
+             if kwargs:
+                 raise TemplateSyntaxError(

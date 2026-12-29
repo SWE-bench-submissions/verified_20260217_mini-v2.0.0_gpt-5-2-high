@@ -1,0 +1,36 @@
+diff --git a/django/db/models/base.py b/django/db/models/base.py
+index 2428218696..3beb407dfc 100644
+--- a/django/db/models/base.py
++++ b/django/db/models/base.py
+@@ -933,13 +933,24 @@ class Model(metaclass=ModelBase):
+                         "%s() prohibited to prevent data loss due to unsaved "
+                         "related object '%s'." % (operation_name, field.name)
+                     )
+-                elif getattr(self, field.attname) is None:
+-                    # Use pk from related object if it has been saved after
+-                    # an assignment.
+-                    setattr(self, field.attname, obj.pk)
+-                # If the relationship's pk/to_field was changed, clear the
+-                # cached relationship.
+-                if getattr(obj, field.target_field.attname) != getattr(self, field.attname):
++
++                # If a related object's PK/to_field value changes after it's
++                # been assigned (e.g. a manually-set CharField primary key),
++                # keep the local foreign key value synchronized with the
++                # related object.
++                for lh_field, rh_field in field.related_fields:
++                    if getattr(self, lh_field.attname) != getattr(obj, rh_field.attname):
++                        # Assign directly to avoid invalidating the related
++                        # object cache via ForeignKeyDeferredAttribute.__set__().
++                        self.__dict__[lh_field.attname] = getattr(obj, rh_field.attname)
++
++                # If the relationship's pk/to_field was changed by directly
++                # setting the local related value (e.g. instance.field_id)
++                # without clearing the cache, clear the cached relationship.
++                if any(
++                    getattr(obj, rh_field.attname) != getattr(self, lh_field.attname)
++                    for lh_field, rh_field in field.related_fields
++                ):
+                     field.delete_cached_value(self)
+ 
+     def delete(self, using=None, keep_parents=False):

@@ -1,0 +1,16 @@
+diff --git a/django/forms/fields.py b/django/forms/fields.py
+index 03cd8af8d7..a97a473d8b 100644
+--- a/django/forms/fields.py
++++ b/django/forms/fields.py
+@@ -199,6 +199,11 @@ class Field:
+         result = copy.copy(self)
+         memo[id(self)] = result
+         result.widget = copy.deepcopy(self.widget, memo)
++        # error_messages is meant to be customizable per-field instance.
++        # BaseForm copies declared fields via deepcopy. If error_messages isn't
++        # copied too, all copies share the same dict (and potentially mutable
++        # values), so changes in one form instance leak into others.
++        result.error_messages = copy.deepcopy(self.error_messages, memo)
+         result.validators = self.validators[:]
+         return result
+ 

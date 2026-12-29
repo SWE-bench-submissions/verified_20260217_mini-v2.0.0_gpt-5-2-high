@@ -1,0 +1,77 @@
+diff --git a/django/core/servers/basehttp.py b/django/core/servers/basehttp.py
+index fef5532e58..ecd59efe3c 100644
+--- a/django/core/servers/basehttp.py
++++ b/django/core/servers/basehttp.py
+@@ -143,6 +143,72 @@ class ServerHandler(simple_server.ServerHandler):
+         if self.headers.get("Connection") == "close":
+             self.request_handler.close_connection = True
+ 
++    def finish_response(self):
++        """
++        Don't send a response body for HEAD requests.
++
++        Common production WSGI servers strip the body for HEAD requests but
++        wsgiref.simple_server doesn't, so Django's development server must do
++        it itself.
++        """
++        if self.environ.get("REQUEST_METHOD") != "HEAD":
++            return super().finish_response()
++
++        try:
++            # Avoid iterating over the response body. This prevents broken pipe
++            # errors when clients close the connection after receiving the
++            # headers (as is permitted for HEAD responses).
++            if not self.headers_sent:
++                restore_bytes_sent = None
++                try:
++                    blocks = len(self.result)
++                except (TypeError, AttributeError, NotImplementedError):
++                    blocks = None
++
++                if blocks == 0:
++                    # An empty response: behave like GET, which will set a
++                    # default Content-Length: 0 and send headers.
++                    self.finish_content()
++                    self._flush()
++                else:
++                    # If the application didn't provide a Content-Length header
++                    # but the iterable is a sized, single-block sequence,
++                    # mirror wsgiref's Content-Length calculation for GET
++                    # requests without writing the body.
++                    if (
++                        blocks == 1
++                        and self.headers is not None
++                        and "Content-Length" not in self.headers
++                    ):
++                        first = None
++                        try:
++                            first = self.result[0]
++                        except Exception:
++                            pass
++                        if first is None:
++                            try:
++                                first = next(iter(self.result))
++                            except StopIteration:
++                                first = b""
++                            except TypeError:
++                                first = None
++                        if isinstance(first, (bytes, bytearray, memoryview)):
++                            restore_bytes_sent = self.bytes_sent
++                            self.bytes_sent = len(first)
++
++                    try:
++                        self.send_headers()
++                        self._flush()
++                    finally:
++                        if restore_bytes_sent is not None:
++                            self.bytes_sent = restore_bytes_sent
++        except Exception:
++            if hasattr(self.result, "close"):
++                self.result.close()
++            raise
++        else:
++            self.close()
++
+     def close(self):
+         self.get_stdin().read()
+         super().close()

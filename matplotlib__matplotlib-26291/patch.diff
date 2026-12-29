@@ -1,0 +1,30 @@
+diff --git a/lib/mpl_toolkits/axes_grid1/inset_locator.py b/lib/mpl_toolkits/axes_grid1/inset_locator.py
+index 9d35051074..9e3e71db52 100644
+--- a/lib/mpl_toolkits/axes_grid1/inset_locator.py
++++ b/lib/mpl_toolkits/axes_grid1/inset_locator.py
+@@ -3,6 +3,7 @@ A collection of functions and objects for creating or placing inset axes.
+ """
+ 
+ from matplotlib import _api, _docstring
++from matplotlib.artist import Artist
+ from matplotlib.offsetbox import AnchoredOffsetbox
+ from matplotlib.patches import Patch, Rectangle
+ from matplotlib.path import Path
+@@ -70,6 +71,17 @@ class AnchoredLocatorBase(AnchoredOffsetbox):
+ 
+     def __call__(self, ax, renderer):
+         self.axes = ax
++        # This is used as an axes_locator, i.e. it is not added to the figure
++        # as an Artist.  Ensure that the figure is set so that
++        # OffsetBox.get_window_extent can fall back to Figure._get_renderer
++        # when called with renderer=None (e.g. during tight bounding box
++        # calculations).
++        if self.figure is None:
++            # Bypass OffsetBox.set_figure, which would try to propagate to a
++            # non-existent child.
++            Artist.set_figure(self, ax.figure)
++        if renderer is None:
++            renderer = ax.figure._get_renderer()
+         bbox = self.get_window_extent(renderer)
+         px, py = self.get_offset(bbox.width, bbox.height, 0, 0, renderer)
+         bbox_canvas = Bbox.from_bounds(px, py, bbox.width, bbox.height)

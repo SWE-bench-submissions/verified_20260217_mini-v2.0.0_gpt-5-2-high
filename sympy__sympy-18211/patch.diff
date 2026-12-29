@@ -1,0 +1,23 @@
+diff --git a/sympy/core/relational.py b/sympy/core/relational.py
+index f581bfa3c4..cf7ed05659 100644
+--- a/sympy/core/relational.py
++++ b/sympy/core/relational.py
+@@ -462,6 +462,18 @@ class Equality(Relational):
+ 
+     is_Equality = True
+ 
++    def _eval_as_set(self):
++        """Return the set of real values satisfying this equality.
++
++        Uses ``solveset`` so that unsolved equations return a ``ConditionSet``
++        rather than raising ``NotImplementedError``.
++        """
++        from sympy.solvers.solveset import solveset
++        syms = self.free_symbols
++        assert len(syms) == 1
++        x = syms.pop()
++        return solveset(self.lhs - self.rhs, x, domain=S.Reals)
++
+     def __new__(cls, lhs, rhs=None, **options):
+         from sympy.core.add import Add
+         from sympy.core.containers import Tuple

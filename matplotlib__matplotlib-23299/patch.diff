@@ -1,0 +1,22 @@
+diff --git a/lib/matplotlib/__init__.py b/lib/matplotlib/__init__.py
+index c268a56724..715e6ae3cc 100644
+--- a/lib/matplotlib/__init__.py
++++ b/lib/matplotlib/__init__.py
+@@ -1095,6 +1095,17 @@ def rc_context(rc=None, fname=None):
+             rcParams.update(rc)
+         yield
+     finally:
++        # If we started from the auto-backend sentinel but a backend has since
++        # been selected via pyplot, avoid restoring the sentinel. Restoring the
++        # sentinel would cause a later access to rcParams["backend"] (e.g.
++        # through matplotlib.get_backend()) to trigger backend resolution
++        # again, which closes all figures.
++        if dict.__getitem__(orig, "backend") is rcsetup._auto_backend_sentinel:
++            plt = sys.modules.get("matplotlib.pyplot")
++            if (plt is not None
++                    and getattr(plt, "_backend_mod", None) is not None):
++                dict.__setitem__(orig, "backend",
++                                 dict.__getitem__(rcParams, "backend"))
+         dict.update(rcParams, orig)  # Revert to the original rcs.
+ 
+ 

@@ -1,0 +1,31 @@
+diff --git a/pylint/checkers/similar.py b/pylint/checkers/similar.py
+index c65b1c89..fcac350b 100644
+--- a/pylint/checkers/similar.py
++++ b/pylint/checkers/similar.py
+@@ -394,6 +394,17 @@ class Similar:
+ 
+     def _compute_sims(self) -> List[Tuple[int, Set[LinesChunkLimits_T]]]:
+         """compute similarities in appended files"""
++        # A value of 0 (or less) is treated as a request to disable the
++        # duplicate-code computation entirely.
++        #
++        # Historically, passing 0 could lead to pathological results depending
++        # on the underlying algorithm implementation (e.g. every line being
++        # considered a duplicate). Making the behaviour explicit avoids
++        # surprises and matches common linter semantics where 0 disables a
++        # numerical threshold.
++        if self.min_lines <= 0:
++            return []
++
+         no_duplicates: Dict[int, List[Set[LinesChunkLimits_T]]] = defaultdict(list)
+ 
+         for commonality in self._iter_sims():
+@@ -739,7 +750,7 @@ class SimilarChecker(BaseChecker, Similar, MapReduceMixin):
+                 "default": DEFAULT_MIN_SIMILARITY_LINE,
+                 "type": "int",
+                 "metavar": "<int>",
+-                "help": "Minimum lines number of a similarity.",
++                "help": "Minimum lines number of a similarity. If set to 0, disables duplicate-code checking.",
+             },
+         ),
+         (

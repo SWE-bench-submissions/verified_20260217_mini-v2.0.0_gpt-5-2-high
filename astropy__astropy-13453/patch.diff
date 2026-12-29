@@ -1,0 +1,31 @@
+diff --git a/astropy/io/ascii/html.py b/astropy/io/ascii/html.py
+index 266cf229c..63a94e555 100644
+--- a/astropy/io/ascii/html.py
++++ b/astropy/io/ascii/html.py
+@@ -350,10 +350,16 @@ class HTML(core.BaseReader):
+ 
+         self.data.header.cols = cols
+ 
++        # The HTML writer bypasses the normal ``core.BaseData.write`` machinery.
++        # Ensure we still apply any user-supplied output formatting passed via
++        # the ``formats=`` keyword to ``Table.write()``.
++        self.data.cols = cols
++
+         if isinstance(self.data.fill_values, tuple):
+             self.data.fill_values = [self.data.fill_values]
+ 
+         self.data._set_fill_values(cols)
++        self.data._set_col_formats()
+ 
+         lines = []
+ 
+@@ -429,6 +435,9 @@ class HTML(core.BaseReader):
+                                 for i in range(span):
+                                     # Split up multicolumns into separate columns
+                                     new_col = Column([el[i] for el in col])
++                                    # Propagate any formatting from the original
++                                    # column to the split-out scalar columns.
++                                    new_col.info.format = col.info.format
+ 
+                                     new_col_iter_str_vals = self.fill_values(
+                                         col, new_col.info.iter_str_vals())

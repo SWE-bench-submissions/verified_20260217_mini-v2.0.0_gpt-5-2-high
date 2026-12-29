@@ -1,0 +1,54 @@
+diff --git a/astropy/io/fits/connect.py b/astropy/io/fits/connect.py
+index 4b6150f4a..a2bef5aaa 100644
+--- a/astropy/io/fits/connect.py
++++ b/astropy/io/fits/connect.py
+@@ -47,17 +47,21 @@ def is_column_keyword(keyword):
+ 
+ def is_fits(origin, filepath, fileobj, *args, **kwargs):
+     """
+-    Determine whether `origin` is a FITS file.
++    Determine whether the input corresponds to a FITS file.
+ 
+     Parameters
+     ----------
+-    origin : str or readable file-like
+-        Path or file object containing a potential FITS file.
++    origin : {"read", "write"}
++        Identifier for whether the file is to be opened for reading or writing.
++    filepath : str or None
++        The path to the file, if available.
++    fileobj : file-like or None
++        An open file object to read the file's contents, or `None`.
+ 
+     Returns
+     -------
+     is_fits : bool
+-        Returns `True` if the given file is a FITS file.
++        `True` if the given input can be identified as FITS, otherwise `False`.
+     """
+     if fileobj is not None:
+         pos = fileobj.tell()
+@@ -65,11 +69,22 @@ def is_fits(origin, filepath, fileobj, *args, **kwargs):
+         fileobj.seek(pos)
+         return sig == FITS_SIGNATURE
+     elif filepath is not None:
++        filepath = os.fspath(filepath)
+         if filepath.lower().endswith(
+             (".fits", ".fits.gz", ".fit", ".fit.gz", ".fts", ".fts.gz")
+         ):
+             return True
+-    return isinstance(args[0], (HDUList, TableHDU, BinTableHDU, GroupsHDU))
++
++
++    # If the path does not indicate FITS (e.g. an unknown extension), fall back
++    # to identifying based on the object passed to the reader/writer.
++    #
++    # `astropy.io.registry.identify_format` may call identifiers with no extra
++    # positional arguments, in which case we cannot inspect ``args[0]``.
++    if args:
++        return isinstance(args[0], (HDUList, TableHDU, BinTableHDU, GroupsHDU))
++
++    return False
+ 
+ 
+ def _decode_mixins(tbl):

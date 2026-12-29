@@ -1,0 +1,47 @@
+diff --git a/sympy/matrices/expressions/blockmatrix.py b/sympy/matrices/expressions/blockmatrix.py
+index 95302a05ca..3cdb743171 100644
+--- a/sympy/matrices/expressions/blockmatrix.py
++++ b/sympy/matrices/expressions/blockmatrix.py
+@@ -20,6 +20,8 @@
+ from sympy.matrices import Matrix, ShapeError
+ from sympy.functions.elementary.complexes import re, im
+ 
++from functools import reduce
++
+ class BlockMatrix(MatrixExpr):
+     """A BlockMatrix is a Matrix comprised of other matrices.
+ 
+@@ -164,7 +166,32 @@ def structurally_equal(self, other):
+     def _blockmul(self, other):
+         if (isinstance(other, BlockMatrix) and
+                 self.colblocksizes == other.rowblocksizes):
+-            return BlockMatrix(self.blocks*other.blocks)
++            # NOTE: We can't use ``self.blocks*other.blocks`` here.
++            # ``self.blocks`` is a SymPy Matrix whose entries are themselves
++            # (matrix) expressions. Matrix multiplication uses ``Add(*terms)``
++            # to form dot-products which can collapse a matrix-valued sum to
++            # a scalar ``0``. That loses the block's shape and leads to
++            # downstream failures when subsequent block operations expect
++            # MatrixExpr blocks.
++            A = self.blocks
++            B = other.blocks
++            m, n = self.blockshape[0], other.blockshape[1]
++            k = self.blockshape[1]
++            row_sizes = self.rowblocksizes
++            col_sizes = other.colblocksizes
++
++            def entry(i, j):
++                terms = [A[i, t]*B[t, j] for t in range(k)]
++                if not terms:
++                    return ZeroMatrix(row_sizes[i], col_sizes[j])
++                e = reduce(lambda a, b: a + b, terms)
++                # As a safety net: if simplification produced a scalar 0,
++                # restore a correctly-shaped ZeroMatrix block.
++                if e == 0 and not getattr(e, 'is_Matrix', False):
++                    return ZeroMatrix(row_sizes[i], col_sizes[j])
++                return e
++
++            return BlockMatrix(Matrix(m, n, entry))
+ 
+         return self * other
+ 

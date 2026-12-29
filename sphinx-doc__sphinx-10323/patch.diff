@@ -1,0 +1,60 @@
+diff --git a/sphinx/directives/code.py b/sphinx/directives/code.py
+index dc44ed314..944439fef 100644
+--- a/sphinx/directives/code.py
++++ b/sphinx/directives/code.py
+@@ -1,7 +1,8 @@
++import re
+ import sys
+ import textwrap
+ from difflib import unified_diff
+-from typing import TYPE_CHECKING, Any, Dict, List, Tuple
++from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
+ 
+ from docutils import nodes
+ from docutils.nodes import Element, Node
+@@ -396,11 +397,45 @@ class LiteralInclude(SphinxDirective):
+         'diff': directives.unchanged_required,
+     }
+ 
++    def _raw_option_value(self, name: str) -> Optional[str]:
++        """Get an option value from *block_text* preserving leading whitespace.
++
++        Docutils parses directive options as field lists and strips leading
++        whitespace in the field body. That makes it impossible to indent
++        ``:prepend:`` and ``:append:`` values to match the included snippet.
++
++        To allow indentation, extract the option value from the directive's
++        original text (``self.block_text``) and keep leading whitespace.
++
++        As directive option syntax uses whitespace as a separator between
++        the ``:name:`` field marker and the option value, we drop at most one
++        leading whitespace character from the extracted value.
++        """
++        pattern = re.compile(r'^\s*:%s:(.*)$' % re.escape(name), re.IGNORECASE)
++        for line in self.block_text.splitlines():
++            m = pattern.match(line)
++            if m:
++                value = m.group(1)
++                if value[:1] in {' ', '\t'}:
++                    value = value[1:]
++                return value
++
++        return None
++
+     def run(self) -> List[Node]:
+         document = self.state.document
+         if not document.settings.file_insertion_enabled:
+             return [document.reporter.warning('File insertion disabled',
+                                               line=self.lineno)]
++
++        # Preserve leading whitespace for :prepend:/:append:.
++        # These option values are whitespace-sensitive but docutils strips
++        # leading whitespace when parsing directive options.
++        for option in ('prepend', 'append'):
++            if option in self.options:
++                raw_value = self._raw_option_value(option)
++                if raw_value is not None:
++                    self.options[option] = raw_value
+         # convert options['diff'] to absolute path
+         if 'diff' in self.options:
+             _, path = self.env.relfn2path(self.options['diff'])

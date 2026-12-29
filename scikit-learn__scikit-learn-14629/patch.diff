@@ -1,0 +1,56 @@
+diff --git a/sklearn/multioutput.py b/sklearn/multioutput.py
+index 463b72d40..365a1f04c 100644
+--- a/sklearn/multioutput.py
++++ b/sklearn/multioutput.py
+@@ -320,11 +320,51 @@ class MultiOutputClassifier(MultiOutputEstimator, ClassifierMixin):
+     ----------
+     estimators_ : list of ``n_output`` estimators
+         Estimators used for predictions.
++
++    classes_ : list of length ``n_output``
++        A list of arrays containing the class labels for each output.
+     """
+ 
+     def __init__(self, estimator, n_jobs=None):
+         super().__init__(estimator, n_jobs)
+ 
++    def fit(self, X, y, sample_weight=None):
++        """Fit the model to data.
++
++        Fit a separate model for each output variable.
++
++        In addition to fitting, this estimator exposes a `classes_` attribute
++        which is a list of arrays containing the class labels for each output.
++        """
++        super().fit(X, y, sample_weight=sample_weight)
++
++        # `MultiOutputClassifier.predict_proba` returns a list of arrays, one
++        # per output. Expose `classes_` as a list to make this ordering explicit
++        # and to support meta-estimators such as `cross_val_predict` that rely
++        # on `classes_` for column alignment.
++        if (len(self.estimators_) > 0 and
++                all(hasattr(est, "classes_") for est in self.estimators_)):
++            self.classes_ = [est.classes_ for est in self.estimators_]
++
++        return self
++
++    @if_delegate_has_method('estimator')
++    def partial_fit(self, X, y, classes=None, sample_weight=None):
++        """Incrementally fit the model to data.
++
++        Fit a separate model for each output variable.
++
++        This method also exposes a `classes_` attribute as a list of arrays
++        containing the class labels for each output.
++        """
++        super().partial_fit(X, y, classes=classes, sample_weight=sample_weight)
++
++        if (len(self.estimators_) > 0 and
++                all(hasattr(est, "classes_") for est in self.estimators_)):
++            self.classes_ = [est.classes_ for est in self.estimators_]
++
++        return self
++
+     def predict_proba(self, X):
+         """Probability estimates.
+         Returns prediction probabilities for each class of each output.

@@ -1,0 +1,25 @@
+diff --git a/src/_pytest/unittest.py b/src/_pytest/unittest.py
+index 851e4943b..7d2b93b42 100644
+--- a/src/_pytest/unittest.py
++++ b/src/_pytest/unittest.py
+@@ -317,8 +317,18 @@ class TestCaseFunction(Function):
+             # TestCase instance interacts with the results object, so better to only do it
+             # when absolutely needed.
+             if self.config.getoption("usepdb") and not _is_skipped(self.obj):
+-                self._explicit_tearDown = self._testcase.tearDown
+-                setattr(self._testcase, "tearDown", lambda *args: None)
++                # Do not call tearDown() during unittest's run so --pdb gets a chance to
++                # interact with the testcase instance in a "pre-teardown" state.
++                #
++                # Important: don't unconditionally schedule tearDown() here.
++                # unittest will *not* call tearDown() for skipped tests or if setUp()
++                # raises, and we must preserve that behaviour.
++                original_tearDown = self._testcase.tearDown
++
++                def defer_tearDown(*args: object, **kwargs: object) -> None:
++                    self._explicit_tearDown = original_tearDown
++
++                setattr(self._testcase, "tearDown", defer_tearDown)
+ 
+             # We need to update the actual bound method with self.obj, because
+             # wrap_pytest_function_for_tracing replaces self.obj by a wrapper.

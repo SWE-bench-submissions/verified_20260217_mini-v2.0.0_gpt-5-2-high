@@ -1,0 +1,44 @@
+diff --git a/astropy/io/fits/card.py b/astropy/io/fits/card.py
+index 118bfced8..d1b9e9203 100644
+--- a/astropy/io/fits/card.py
++++ b/astropy/io/fits/card.py
+@@ -1299,6 +1299,39 @@ def _format_value(value):
+ 
+ def _format_float(value):
+     """Format a floating number to make sure it gets the decimal point."""
++
++    # Prefer Python's shortest, round-trippable string representation when it
++    # fits in the FITS value field.  This avoids cases where formatting with a
++    # fixed precision unnecessarily exposes the binary representation (e.g.
++    # 0.009125 -> 0.009124999999999999), which can force comments on HIERARCH
++    # cards to be truncated.
++    try:
++        is_finite = np.isfinite(value)
++    except Exception:
++        is_finite = True
++
++    if is_finite:
++        value_str = str(value).translate(FIX_FP_TABLE)
++
++        if "." not in value_str and "E" not in value_str:
++            value_str += ".0"
++        elif "E" in value_str:
++            # Normalize the exponent format to use an upper-case 'E' and pad
++            # only to two digits.
++            significand, exponent = value_str.split("E")
++            if exponent and exponent[0] in ("+", "-"):
++                sign = exponent[0]
++                exponent = exponent[1:]
++            else:
++                sign = ""
++            value_str = f"{significand}E{sign}{int(exponent):02d}"
++
++        if len(value_str) <= 20:
++            return value_str
++
++    # Fall back to the historical formatting.  This is used when the shortest
++    # representation does not fit into the 20-character FITS value field, or
++    # when the value is non-finite.
+     value_str = f"{value:.16G}"
+     if "." not in value_str and "E" not in value_str:
+         value_str += ".0"

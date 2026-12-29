@@ -1,0 +1,50 @@
+diff --git a/django/db/models/fields/json.py b/django/db/models/fields/json.py
+index fdca700c9d..1527dd5af1 100644
+--- a/django/db/models/fields/json.py
++++ b/django/db/models/fields/json.py
+@@ -126,16 +126,24 @@ class JSONField(CheckFieldDefaultMixin, Field):
+         )
+ 
+ 
+-def compile_json_path(key_transforms, include_root=True):
++def compile_json_path(
++    key_transforms,
++    include_root=True,
++    *,
++    treat_int_keys_as_array_indexes=True,
++):
+     path = ["$"] if include_root else []
+     for key_transform in key_transforms:
+-        try:
+-            num = int(key_transform)
+-        except ValueError:  # non-integer
+-            path.append(".")
+-            path.append(json.dumps(key_transform))
+-        else:
+-            path.append("[%s]" % num)
++        if treat_int_keys_as_array_indexes:
++            try:
++                num = int(key_transform)
++            except (TypeError, ValueError):  # non-integer
++                pass
++            else:
++                path.append("[%s]" % num)
++                continue
++        path.append(".")
++        path.append(json.dumps(str(key_transform)))
+     return "".join(path)
+ 
+ 
+@@ -197,7 +205,11 @@ class HasKeyLookup(PostgresOperatorLookup):
+                 "%s%s"
+                 % (
+                     lhs_json_path,
+-                    compile_json_path(rhs_key_transforms, include_root=False),
++                    compile_json_path(
++                        rhs_key_transforms,
++                        include_root=False,
++                        treat_int_keys_as_array_indexes=False,
++                    ),
+                 )
+             )
+         # Add condition for each key.

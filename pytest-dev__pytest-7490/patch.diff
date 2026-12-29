@@ -1,0 +1,24 @@
+diff --git a/src/_pytest/skipping.py b/src/_pytest/skipping.py
+index 335e10996..4a3a8c28d 100644
+--- a/src/_pytest/skipping.py
++++ b/src/_pytest/skipping.py
+@@ -262,6 +262,19 @@ def pytest_runtest_makereport(item: Item, call: CallInfo[None]):
+     outcome = yield
+     rep = outcome.get_result()
+     xfailed = item._store.get(xfailed_key, None)
++
++    # Re-evaluate xfail markers for the call report to support dynamically
++    # adding an xfail marker during the test body (for example using
++    # request.node.add_marker(pytest.mark.xfail(...))).
++    #
++    # At this point the test has already executed, so this is only used
++    # to adjust the reporting outcome, not to implement run=False.
++    if (
++        rep.when == 'call'
++        and not item.config.option.runxfail
++        and xfailed is None
++    ):
++        item._store[xfailed_key] = xfailed = evaluate_xfail_marks(item)
+     # unittest special case, see setting of unexpectedsuccess_key
+     if unexpectedsuccess_key in item._store and rep.when == "call":
+         reason = item._store[unexpectedsuccess_key]

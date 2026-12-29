@@ -1,0 +1,44 @@
+diff --git a/astropy/wcs/wcsapi/wrappers/sliced_wcs.py b/astropy/wcs/wcsapi/wrappers/sliced_wcs.py
+index d7605b078..c7903cd0b 100644
+--- a/astropy/wcs/wcsapi/wrappers/sliced_wcs.py
++++ b/astropy/wcs/wcsapi/wrappers/sliced_wcs.py
+@@ -185,6 +185,30 @@ class SlicedLowLevelWCS(BaseWCSWrapper):
+             dropped_info["serialized_classes"] = self.serialized_classes
+         return dict(dropped_info)
+ 
++    @lazyproperty
++    def _world_arrays_fixed(self):
++        """World coordinate values implied by the applied slice.
++
++        When pixel dimensions are sliced out with an integer index, the
++        corresponding world dimensions are no longer user-supplied in
++        ``world_to_pixel_values``. However, in the presence of axis coupling in
++        the underlying WCS, the dropped world coordinates still need to be
++        consistent with the fixed pixel coordinates in order to invert the WCS.
++
++        This property caches the world coordinate values for *all* world axes at
++        a reference pixel position in the sliced WCS (pixel coordinates set to
++        0 for the remaining axes). Values for dropped world axes are then used
++        in ``world_to_pixel_values``.
++        """
++
++        # Use a reference position in the sliced pixel space.
++        world = self._pixel_to_world_values_all(*([0] * self.pixel_n_dim))
++
++        if self._wcs.world_n_dim == 1:
++            return (np.asanyarray(world),)
++
++        return tuple(np.asanyarray(w) for w in world)
++
+     @property
+     def pixel_n_dim(self):
+         return len(self._pixel_keep)
+@@ -251,7 +275,7 @@ class SlicedLowLevelWCS(BaseWCSWrapper):
+                 iworld_curr += 1
+                 world_arrays_new.append(world_arrays[iworld_curr])
+             else:
+-                world_arrays_new.append(1.)
++                world_arrays_new.append(self._world_arrays_fixed[iworld])
+ 
+         world_arrays_new = np.broadcast_arrays(*world_arrays_new)
+         pixel_arrays = list(self._wcs.world_to_pixel_values(*world_arrays_new))

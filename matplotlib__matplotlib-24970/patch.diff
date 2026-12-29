@@ -1,0 +1,26 @@
+diff --git a/lib/matplotlib/colors.py b/lib/matplotlib/colors.py
+index 2d3072da04..be99c020c4 100644
+--- a/lib/matplotlib/colors.py
++++ b/lib/matplotlib/colors.py
+@@ -725,6 +725,21 @@ class Colormap:
+                 # Avoid converting large positive values to negative integers.
+                 np.clip(xa, -1, self.N, out=xa)
+                 xa = xa.astype(int)
++        elif xa.dtype.kind == "b":
++            # Boolean inputs are valid index arrays (0/1), but they cannot
++            # represent the special indices (N, N+1, N+2) used for under/over
++            # and bad values.
++            xa = xa.astype(np.intp)
++        elif xa.dtype.kind in "iu":
++            # Integer arrays with small (u)int dtypes (e.g. uint8 with
++            # N=256) cannot represent the special indices used for under/over
++            # and bad values.  Upcast as needed to avoid (future) numpy
++            # deprecation warnings about out-of-bound assignments.
++            info = np.iinfo(xa.dtype)
++            if (self._i_under < info.min or self._i_under > info.max
++                    or self._i_over < info.min or self._i_over > info.max
++                    or self._i_bad < info.min or self._i_bad > info.max):
++                xa = xa.astype(np.intp)
+         # Set the over-range indices before the under-range;
+         # otherwise the under-range values get converted to over-range.
+         xa[xa > self.N - 1] = self._i_over

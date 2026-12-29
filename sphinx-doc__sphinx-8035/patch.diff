@@ -1,0 +1,81 @@
+diff --git a/sphinx/ext/autodoc/__init__.py b/sphinx/ext/autodoc/__init__.py
+index 8c3509c3b..3ceaf256e 100644
+--- a/sphinx/ext/autodoc/__init__.py
++++ b/sphinx/ext/autodoc/__init__.py
+@@ -80,6 +80,16 @@ def members_option(arg: Any) -> Union[object, List[str]]:
+     return [x.strip() for x in arg.split(',') if x.strip()]
+ 
+ 
++def private_members_option(arg: Any) -> Union[object, List[str]]:
++    """Used to convert the :private-members: option to auto directives.
++
++    If no arguments are given, this behaves like a flag option and selects
++    all private members (``ALL``). If arguments are given, only the listed
++    member names are treated as enabled private members.
++    """
++    return members_option(arg)
++
++
+ def members_set_option(arg: Any) -> Union[object, Set[str]]:
+     """Used to convert the :members: option to auto directives."""
+     if arg is None:
+@@ -571,6 +581,24 @@ class Documenter:
+         The user can override the skipping decision by connecting to the
+         ``autodoc-skip-member`` event.
+         """
++        def is_private_member_enabled(name: str) -> bool:
++            """Check if the :private-members: option enables *name*.
++
++            The option can be:
++
++            * not present (None): no private members
++            * ALL: all private members
++            * a list/set of names: only named private members
++            * a bool: kept for backwards compatibility
++            """
++            opt = self.options.private_members
++            if opt is ALL:
++                return True
++            elif isinstance(opt, (list, tuple, set, frozenset)):
++                return name in opt
++            else:
++                return bool(opt)
++
+         def is_filtered_inherited_member(name: str) -> bool:
+             if inspect.isclass(self.object):
+                 for cls in self.object.__mro__:
+@@ -649,14 +677,14 @@ class Documenter:
+             elif (namespace, membername) in attr_docs:
+                 if want_all and isprivate:
+                     # ignore members whose name starts with _ by default
+-                    keep = self.options.private_members
++                    keep = is_private_member_enabled(membername)
+                 else:
+                     # keep documented attributes
+                     keep = True
+                 isattr = True
+             elif want_all and isprivate:
+                 # ignore members whose name starts with _ by default
+-                keep = self.options.private_members and \
++                keep = is_private_member_enabled(membername) and \
+                     (has_doc or self.options.undoc_members)
+             else:
+                 if self.options.members is ALL and is_filtered_inherited_member(membername):
+@@ -859,7 +887,7 @@ class ModuleDocumenter(Documenter):
+         'show-inheritance': bool_option, 'synopsis': identity,
+         'platform': identity, 'deprecated': bool_option,
+         'member-order': member_order_option, 'exclude-members': members_set_option,
+-        'private-members': bool_option, 'special-members': members_option,
++        'private-members': private_members_option, 'special-members': members_option,
+         'imported-members': bool_option, 'ignore-module-all': bool_option
+     }  # type: Dict[str, Callable]
+ 
+@@ -1279,7 +1307,7 @@ class ClassDocumenter(DocstringSignatureMixin, ModuleLevelDocumenter):  # type:
+         'noindex': bool_option, 'inherited-members': inherited_members_option,
+         'show-inheritance': bool_option, 'member-order': member_order_option,
+         'exclude-members': members_set_option,
+-        'private-members': bool_option, 'special-members': members_option,
++        'private-members': private_members_option, 'special-members': members_option,
+     }  # type: Dict[str, Callable]
+ 
+     _signature_class = None  # type: Any

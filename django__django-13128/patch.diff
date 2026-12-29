@@ -1,0 +1,49 @@
+diff --git a/django/db/models/expressions.py b/django/db/models/expressions.py
+index d913658291..0c3e142075 100644
+--- a/django/db/models/expressions.py
++++ b/django/db/models/expressions.py
+@@ -442,6 +442,31 @@ class CombinedExpression(SQLiteNumericMixin, Expression):
+     def set_source_expressions(self, exprs):
+         self.lhs, self.rhs = exprs
+ 
++    def _resolve_output_field(self):
++        # Infer the output type of temporal subtraction.
++        #
++        # Backend-specific compilation of ``<temporal> - <temporal>`` happens
++        # via TemporalSubtraction in as_sql(). Without matching output field
++        # inference, the resulting expression incorrectly resolves to the
++        # LHS's output field (e.g. DateTimeField) and can't be combined with
++        # durations without an explicit ExpressionWrapper.
++        try:
++            lhs_type = self.lhs.output_field.get_internal_type()
++        except FieldError:
++            lhs_type = None
++        try:
++            rhs_type = self.rhs.output_field.get_internal_type()
++        except FieldError:
++            rhs_type = None
++        datetime_fields = {'DateField', 'DateTimeField', 'TimeField'}
++        if (
++            self.connector == self.SUB and
++            lhs_type in datetime_fields and
++            lhs_type == rhs_type
++        ):
++            return fields.DurationField()
++        return super()._resolve_output_field()
++
+     def as_sql(self, compiler, connection):
+         try:
+             lhs_type = self.lhs.output_field.get_internal_type()
+@@ -458,7 +483,11 @@ class CombinedExpression(SQLiteNumericMixin, Expression):
+         ):
+             return DurationExpression(self.lhs, self.connector, self.rhs).as_sql(compiler, connection)
+         datetime_fields = {'DateField', 'DateTimeField', 'TimeField'}
+-        if self.connector == self.SUB and lhs_type in datetime_fields and lhs_type == rhs_type:
++        if (
++            self.connector == self.SUB and
++            lhs_type in datetime_fields and
++            lhs_type == rhs_type
++        ):
+             return TemporalSubtraction(self.lhs, self.rhs).as_sql(compiler, connection)
+         expressions = []
+         expression_params = []

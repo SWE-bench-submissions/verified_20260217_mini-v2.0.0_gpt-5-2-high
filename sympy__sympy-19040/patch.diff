@@ -1,0 +1,45 @@
+diff --git a/sympy/polys/factortools.py b/sympy/polys/factortools.py
+index c6a5f9f063..038ac5d07f 100644
+--- a/sympy/polys/factortools.py
++++ b/sympy/polys/factortools.py
+@@ -1140,11 +1140,29 @@ def dmp_ext_factor(f, u, K):
+     if not u:
+         return dup_ext_factor(f, K)
+ 
++    # View ``f`` as a univariate polynomial in ``x_0`` with coefficients in
++    # ``K[x_1, ..., x_u]`` and extract the content w.r.t. ``x_0``.
++    #
++    # Some routines used below (e.g. :func:`dmp_sqf_part`) operate in the
++    # univariate-in-``x_0`` sense, so any factor depending only on
++    # ``x_1, ..., x_u`` appears as content and must be handled separately.
++    # Otherwise, it can be lost (see sympy/sympy#18895).
++    cont, f = dmp_primitive(f, u, K)
++
++    cont_coeff = K.one
++    cont_factors = []
++
++    v = u - 1
++    if cont != dmp_one(v, K):
++        cont_coeff, cont_factors_v = dmp_factor_list(cont, v, K)
++        # Embed factors from ``K[x_1, ..., x_u]`` into ``K[x_0, ..., x_u]``.
++        cont_factors = [([g], k) for g, k in cont_factors_v]
++
+     lc = dmp_ground_LC(f, u, K)
+     f = dmp_ground_monic(f, u, K)
+ 
+     if all(d <= 0 for d in dmp_degree_list(f, u)):
+-        return lc, []
++        return K.mul(cont_coeff, lc), cont_factors
+ 
+     f, F = dmp_sqf_part(f, u, K), f
+     s, g, r = dmp_sqf_norm(f, u, K)
+@@ -1162,7 +1180,8 @@ def dmp_ext_factor(f, u, K):
+             h = dmp_compose(h, H, u, K)
+             factors[i] = h
+ 
+-    return lc, dmp_trial_division(F, factors, u, K)
++    factors = dmp_trial_division(F, factors, u, K)
++    return K.mul(cont_coeff, lc), cont_factors + factors
+ 
+ 
+ def dup_gf_factor(f, K):

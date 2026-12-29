@@ -1,0 +1,35 @@
+diff --git a/django/db/migrations/operations/fields.py b/django/db/migrations/operations/fields.py
+index cd3aab43ad..7d86b45be8 100644
+--- a/django/db/migrations/operations/fields.py
++++ b/django/db/migrations/operations/fields.py
+@@ -247,6 +247,30 @@ class AlterField(FieldOperation):
+         return "alter_%s_%s" % (self.model_name_lower, self.name_lower)
+ 
+     def reduce(self, operation, app_label):
++        if isinstance(operation, AlterField) and self.is_same_field_operation(
++            operation
++        ):
++            # If the next operation removes the default, preserve the current
++            # default as a temporary default so the database backend can use it
++            # (e.g. to populate existing NULL rows when changing a column from
++            # NULL to NOT NULL).
++            if (
++                self.field is not None
++                and operation.field is not None
++                and self.field.has_default()
++                and not operation.field.has_default()
++            ):
++                field = operation.field.clone()
++                field.default = self.field.default
++                return [
++                    AlterField(
++                        model_name=operation.model_name,
++                        name=operation.name,
++                        field=field,
++                        preserve_default=False,
++                    ),
++                ]
++            return [operation]
+         if isinstance(operation, RemoveField) and self.is_same_field_operation(
+             operation
+         ):

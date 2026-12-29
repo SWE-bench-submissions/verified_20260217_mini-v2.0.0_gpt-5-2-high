@@ -1,0 +1,16 @@
+diff --git a/src/_pytest/capture.py b/src/_pytest/capture.py
+index 3f9c60fb9..23e4e1290 100644
+--- a/src/_pytest/capture.py
++++ b/src/_pytest/capture.py
+@@ -388,6 +388,11 @@ class FDCaptureBinary:
+                 TemporaryFile(buffering=0),  # type: ignore[arg-type]
+                 encoding="utf-8",
+                 errors="replace",
++                # Prevent "universal newlines" translation ("\r" -> "\n") when
++                # reading captured output, so the capture reflects the exact
++                # stream content (for example progress bars using carriage
++                # returns).
++                newline="",
+                 write_through=True,
+             )
+             if targetfd in patchsysdict:

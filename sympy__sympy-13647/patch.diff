@@ -1,0 +1,41 @@
+diff --git a/sympy/__init__.py b/sympy/__init__.py
+index 21936f61b..c7c6e8118 100644
+--- a/sympy/__init__.py
++++ b/sympy/__init__.py
+@@ -42,6 +42,23 @@ def enable_warnings():
+ 
+ del sys
+ 
++# Compatibility: collections ABCs were moved to collections.abc in Python 3.3+
++# and removed from collections in Python 3.10+. SymPy historically used
++# the old location, so we alias the names when needed.
++import collections as _collections
++try:
++    import collections.abc as _collections_abc
++except ImportError:  # pragma: no cover
++    _collections_abc = _collections
++for _name in (
++    'Mapping', 'MutableMapping', 'Iterable', 'Callable',
++    'Sequence', 'MutableSequence', 'Set', 'MutableSet',
++    'KeysView', 'ItemsView', 'ValuesView',
++):
++    if not hasattr(_collections, _name) and hasattr(_collections_abc, _name):
++        setattr(_collections, _name, getattr(_collections_abc, _name))
++del _collections, _collections_abc, _name
++
+ 
+ def __sympy_debug():
+     # helper function so we don't import os globally
+diff --git a/sympy/matrices/common.py b/sympy/matrices/common.py
+index 056d9bc49..4aa75e4d7 100644
+--- a/sympy/matrices/common.py
++++ b/sympy/matrices/common.py
+@@ -86,7 +86,7 @@ def entry(i, j):
+                 return self[i, j]
+             elif pos <= j < pos + other.cols:
+                 return other[i, j - pos]
+-            return self[i, j - pos - other.cols]
++            return self[i, j - other.cols]
+ 
+         return self._new(self.rows, self.cols + other.cols,
+                          lambda i, j: entry(i, j))

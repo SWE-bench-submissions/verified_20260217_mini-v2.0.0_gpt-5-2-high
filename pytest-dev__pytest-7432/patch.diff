@@ -1,0 +1,77 @@
+diff --git a/src/_pytest/skipping.py b/src/_pytest/skipping.py
+index 7bd975e5a..7e1f63353 100644
+--- a/src/_pytest/skipping.py
++++ b/src/_pytest/skipping.py
+@@ -261,7 +261,7 @@ def pytest_runtest_call(item: Item) -> Generator[None, None, None]:
+ def pytest_runtest_makereport(item: Item, call: CallInfo[None]):
+     outcome = yield
+     rep = outcome.get_result()
+-    xfailed = item._store.get(xfailed_key, None)
++
+     # unittest special case, see setting of unexpectedsuccess_key
+     if unexpectedsuccess_key in item._store and rep.when == "call":
+         reason = item._store[unexpectedsuccess_key]
+@@ -270,35 +270,39 @@ def pytest_runtest_makereport(item: Item, call: CallInfo[None]):
+         else:
+             rep.longrepr = "Unexpected success"
+         rep.outcome = "failed"
+-    elif item.config.option.runxfail:
+-        pass  # don't interfere
+-    elif call.excinfo and isinstance(call.excinfo.value, xfail.Exception):
+-        assert call.excinfo.value.msg is not None
+-        rep.wasxfail = "reason: " + call.excinfo.value.msg
+-        rep.outcome = "skipped"
+-    elif not rep.skipped and xfailed:
+-        if call.excinfo:
+-            raises = xfailed.raises
+-            if raises is not None and not isinstance(call.excinfo.value, raises):
+-                rep.outcome = "failed"
+-            else:
++    else:
++        # Do not apply xfail/XPASS logic when --runxfail is passed, but skipping
++        # and skip location reporting should keep behaving the same.
++        if not item.config.option.runxfail:
++            xfailed = item._store.get(xfailed_key, None)
++            if call.excinfo and isinstance(call.excinfo.value, xfail.Exception):
++                assert call.excinfo.value.msg is not None
++                rep.wasxfail = "reason: " + call.excinfo.value.msg
+                 rep.outcome = "skipped"
+-                rep.wasxfail = xfailed.reason
+-        elif call.when == "call":
+-            if xfailed.strict:
+-                rep.outcome = "failed"
+-                rep.longrepr = "[XPASS(strict)] " + xfailed.reason
+-            else:
+-                rep.outcome = "passed"
+-                rep.wasxfail = xfailed.reason
+-    elif (
++            elif not rep.skipped and xfailed:
++                if call.excinfo:
++                    raises = xfailed.raises
++                    if raises is not None and not isinstance(call.excinfo.value, raises):
++                        rep.outcome = "failed"
++                    else:
++                        rep.outcome = "skipped"
++                        rep.wasxfail = xfailed.reason
++                elif call.when == "call":
++                    if xfailed.strict:
++                        rep.outcome = "failed"
++                        rep.longrepr = "[XPASS(strict)] " + xfailed.reason
++                    else:
++                        rep.outcome = "passed"
++                        rep.wasxfail = xfailed.reason
++
++    if (
+         item._store.get(skipped_by_mark_key, True)
+         and rep.skipped
+         and type(rep.longrepr) is tuple
+     ):
+-        # skipped by mark.skipif; change the location of the failure
+-        # to point to the item definition, otherwise it will display
+-        # the location of where the skip exception was raised within pytest
++        # skipped by mark.skip/skipif; change the location of the skip to point
++        # to the item definition, otherwise it will display the location of where
++        # the skip exception was raised within pytest itself.
+         _, _, reason = rep.longrepr
+         filename, line = item.reportinfo()[:2]
+         assert line is not None

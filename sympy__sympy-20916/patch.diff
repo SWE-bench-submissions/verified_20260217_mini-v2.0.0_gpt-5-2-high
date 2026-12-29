@@ -1,0 +1,18 @@
+diff --git a/sympy/printing/conventions.py b/sympy/printing/conventions.py
+index 9a3be6bbe9..0994af7d73 100644
+--- a/sympy/printing/conventions.py
++++ b/sympy/printing/conventions.py
+@@ -7,7 +7,12 @@
+ from collections.abc import Iterable
+ from sympy import Derivative
+ 
+-_name_with_digits_p = re.compile(r'^([a-zA-Z]+)([0-9]+)$')
++# Split trailing digits from names like ``x1`` and treat them as a subscript.
++#
++# Historically this only matched ASCII letters. However, users can create
++# symbols whose base name is a single unicode letter (e.g. ``Symbol('ω0')``),
++# and those should behave the same way.
++_name_with_digits_p = re.compile(r'^([^\W\d_]+)([0-9]+)$', re.UNICODE)
+ 
+ 
+ def split_super_sub(text):

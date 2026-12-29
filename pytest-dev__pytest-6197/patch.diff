@@ -1,0 +1,85 @@
+diff --git a/src/_pytest/main.py b/src/_pytest/main.py
+index 3c205027d..5ca6d7d67 100644
+--- a/src/_pytest/main.py
++++ b/src/_pytest/main.py
+@@ -384,6 +384,13 @@ class Session(nodes.FSCollector):
+         # Dirnames of pkgs with dunder-init files.
+         self._pkg_roots = {}
+ 
++        # ``__init__.py`` files which should be considered as packages.
++        #
++        # This is filled during collection with package-init files that are on the
++        # path to at least one collected test module (or are otherwise required to
++        # resolve initial collection arguments).
++        self._package_inits = set()
++
+         self.config.pluginmanager.register(self, name="session")
+ 
+     def __repr__(self):
+@@ -510,6 +517,7 @@ class Session(nodes.FSCollector):
+                 if parent.isdir():
+                     pkginit = parent.join("__init__.py")
+                     if pkginit.isfile():
++                        self._package_inits.add(pkginit)
+                         if pkginit not in self._node_cache:
+                             col = self._collectfile(pkginit, handle_dupes=False)
+                             if col:
+@@ -523,6 +531,31 @@ class Session(nodes.FSCollector):
+         if argpath.check(dir=1):
+             assert not names, "invalid arg {!r}".format(arg)
+ 
++            # Collect package ``__init__.py`` files only for packages which contain
++            # tests (directly or in subpackages).
++            python_files = self.config.getini("python_files")
++
++            def is_test_file(p):
++                return p.ext == ".py" and any(p.fnmatch(pat) for pat in python_files)
++
++            for p in argpath.visit(
++                fil=lambda p: p.check(file=1) and is_test_file(p),
++                rec=self._recurse,
++                bf=True,
++                sort=True,
++            ):
++                dirpath = p.dirpath()
++                while True:
++                    pkginit = dirpath.join("__init__.py")
++                    if pkginit.isfile():
++                        self._package_inits.add(pkginit)
++                    if dirpath == argpath:
++                        break
++                    next_dir = dirpath.dirpath()
++                    if next_dir == dirpath:
++                        break
++                    dirpath = next_dir
++
+             seen_dirs = set()
+             for path in argpath.visit(
+                 fil=self._visit_filter, rec=self._recurse, bf=True, sort=True
+diff --git a/src/_pytest/python.py b/src/_pytest/python.py
+index 306e5f217..bd92ca82e 100644
+--- a/src/_pytest/python.py
++++ b/src/_pytest/python.py
+@@ -177,10 +177,18 @@ def pytest_collect_file(path, parent):
+     ext = path.ext
+     if ext == ".py":
+         if not parent.session.isinitpath(path):
+-            if not path_matches_patterns(
+-                path, parent.config.getini("python_files") + ["__init__.py"]
+-            ):
+-                return
++            python_files = parent.config.getini("python_files")
++            if path.basename == "__init__.py":
++                # Collect package ``__init__.py`` files only when they are needed:
++                # either when they match the configured test file patterns, or when
++                # they are on the path to at least one collected test module.
++                if not path_matches_patterns(path, python_files):
++                    package_inits = getattr(parent.session, "_package_inits", None)
++                    if not package_inits or path not in package_inits:
++                        return
++            else:
++                if not path_matches_patterns(path, python_files):
++                    return
+         ihook = parent.session.gethookproxy(path)
+         return ihook.pytest_pycollect_makemodule(path=path, parent=parent)
+ 

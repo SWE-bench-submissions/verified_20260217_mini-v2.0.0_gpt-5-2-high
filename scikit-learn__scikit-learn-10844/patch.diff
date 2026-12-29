@@ -1,0 +1,35 @@
+diff --git a/sklearn/metrics/cluster/supervised.py b/sklearn/metrics/cluster/supervised.py
+index a987778ae..c4dc566f3 100644
+--- a/sklearn/metrics/cluster/supervised.py
++++ b/sklearn/metrics/cluster/supervised.py
+@@ -853,10 +853,27 @@ def fowlkes_mallows_score(labels_true, labels_pred, sparse=False):
+     n_samples, = labels_true.shape
+ 
+     c = contingency_matrix(labels_true, labels_pred, sparse=True)
++    # For large ``n_samples`` on 32-bit builds, intermediate computations can
++    # overflow when using platform integers. Cast to int64 to ensure that the
++    # sufficient statistics are computed with a safe dtype.
++    if c.dtype != np.int64:
++        c = c.astype(np.int64)
++
+     tk = np.dot(c.data, c.data) - n_samples
+-    pk = np.sum(np.asarray(c.sum(axis=0)).ravel() ** 2) - n_samples
+-    qk = np.sum(np.asarray(c.sum(axis=1)).ravel() ** 2) - n_samples
+-    return tk / np.sqrt(pk * qk) if tk != 0. else 0.
++
++    # ``sum(axis=...)`` returns a matrix. Convert it to a flat array for
++    # efficient vectorized computations.
++    pred_sum = np.asarray(c.sum(axis=0)).ravel()
++    true_sum = np.asarray(c.sum(axis=1)).ravel()
++
++    pk = np.dot(pred_sum, pred_sum) - n_samples
++    qk = np.dot(true_sum, true_sum) - n_samples
++
++    if tk == 0:
++        return 0.
++
++    # Avoid (pk * qk) which can overflow with integer dtypes.
++    return float(tk) / (np.sqrt(pk) * np.sqrt(qk))
+ 
+ 
+ def entropy(labels):

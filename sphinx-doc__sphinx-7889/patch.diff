@@ -1,0 +1,58 @@
+diff --git a/sphinx/ext/autodoc/mock.py b/sphinx/ext/autodoc/mock.py
+index 98a3a3a96..ac88d56bd 100644
+--- a/sphinx/ext/autodoc/mock.py
++++ b/sphinx/ext/autodoc/mock.py
+@@ -52,7 +52,7 @@ class _MockObject:
+     def __mro_entries__(self, bases: Tuple) -> Tuple:
+         return (self.__class__,)
+ 
+-    def __getitem__(self, key: str) -> "_MockObject":
++    def __getitem__(self, key: Any) -> "_MockObject":
+         return _make_subclass(key, self.__display_name__, self.__class__)()
+ 
+     def __getattr__(self, key: str) -> "_MockObject":
+@@ -68,12 +68,41 @@ class _MockObject:
+         return self.__display_name__
+ 
+ 
+-def _make_subclass(name: str, module: str, superclass: Any = _MockObject,
++def _name_for_mock(obj: Any) -> str:
++    """Return a safe name for a mocked object.
++
++    The autodoc mock objects are sometimes subscripted with non-string
++    values (ex. ``TypeVar`` for generic-typed classes like ``Foo[T]``).
++    ``type()`` requires the class name to be a string, and we also want
++    ``__display_name__`` to always be a string.
++    """
++    if isinstance(obj, str):
++        return obj
++
++    for attr in ('__qualname__', '__name__'):
++        value = getattr(obj, attr, None)
++        if isinstance(value, str) and value:
++            return value
++
++    try:
++        return str(obj)
++    except Exception:
++        try:
++            return repr(obj)
++        except Exception:
++            return object.__repr__(obj)
++
++
++def _make_subclass(name: Any, module: str, superclass: Any = _MockObject,
+                    attributes: Any = None) -> Any:
+-    attrs = {'__module__': module, '__display_name__': module + '.' + name}
++    name_str = _name_for_mock(name)
++    module_str = module if isinstance(module, str) else str(module)
++
++    attrs = {'__module__': module_str,
++             '__display_name__': module_str + '.' + name_str}
+     attrs.update(attributes or {})
+ 
+-    return type(name, (superclass,), attrs)
++    return type(name_str, (superclass,), attrs)
+ 
+ 
+ class _MockModule(ModuleType):

@@ -1,0 +1,42 @@
+diff --git a/astropy/units/quantity.py b/astropy/units/quantity.py
+index b98abfafb..000d6ec39 100644
+--- a/astropy/units/quantity.py
++++ b/astropy/units/quantity.py
+@@ -636,6 +636,12 @@ class Quantity(np.ndarray):
+         result : `~astropy.units.Quantity`
+             Results of the ufunc, with the unit set properly.
+         """
++        # NOTE: numpy may try multiple ``__array_ufunc__`` implementations for
++        # mixed-type operations.  Since we may need to return NotImplemented,
++        # ensure we never mutate the caller's kwargs (in particular, ``out``)
++        # in a way that would affect subsequent implementations.
++        kwargs = kwargs.copy()
++
+         # Determine required conversion functions -- to bring the unit of the
+         # input to that expected (e.g., radian for np.sin), or to get
+         # consistent units between two inputs (e.g., in np.add) --
+@@ -666,8 +672,23 @@ class Quantity(np.ndarray):
+         # Same for inputs, but here also convert if necessary.
+         arrays = []
+         for input_, converter in zip(inputs, converters):
++            # Store the original input, since we may strip off a ``.value``
++            # attribute for Quantity-like objects.
++            input_orig = input_
+             input_ = getattr(input_, "value", input_)
+-            arrays.append(converter(input_) if converter else input_)
++            try:
++                arrays.append(converter(input_) if converter else input_)
++            except (TypeError, ValueError):
++                # Unit conversion expects plain scalars/ndarrays.  For objects
++                # which implement ``__array_ufunc__`` themselves, raising here
++                # prevents numpy from trying their implementation (including
++                # reflected operations for binary operators).
++                if (
++                    hasattr(input_orig, "__array_ufunc__")
++                    and not isinstance(input_orig, (np.ndarray, Quantity))
++                ):
++                    return NotImplemented
++                raise
+ 
+         # Call our superclass's __array_ufunc__
+         result = super().__array_ufunc__(function, method, *arrays, **kwargs)

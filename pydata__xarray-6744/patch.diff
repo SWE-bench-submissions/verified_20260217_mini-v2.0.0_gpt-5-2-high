@@ -1,0 +1,44 @@
+diff --git a/xarray/core/rolling.py b/xarray/core/rolling.py
+index aef290f6..d9011515 100644
+--- a/xarray/core/rolling.py
++++ b/xarray/core/rolling.py
+@@ -270,16 +270,32 @@ class DataArrayRolling(Rolling["DataArray"]):
+     def __iter__(self) -> Iterator[tuple[RollingKey, DataArray]]:
+         if self.ndim > 1:
+             raise ValueError("__iter__ is only supported for 1d-rolling")
+-        stops = np.arange(1, len(self.window_labels) + 1)
+-        starts = stops - int(self.window[0])
+-        starts[: int(self.window[0])] = 0
++
++        dim = self.dim[0]
++        window = int(self.window[0])
++        n = len(self.window_labels)
++
++        if self.center[0]:
++            # Follow the same convention as Variable.rolling_window(..., center=True):
++            # pad = (window // 2, window - 1 - window // 2) and then take
++            # sliding windows.
++            start_pad = window // 2
++            starts = np.arange(n) - start_pad
++            stops = starts + window
++        else:
++            stops = np.arange(1, n + 1)
++            starts = stops - window
++
++        starts = np.maximum(starts, 0)
++        stops = np.minimum(stops, n)
++
+         for (label, start, stop) in zip(self.window_labels, starts, stops):
+-            window = self.obj.isel({self.dim[0]: slice(start, stop)})
++            window_obj = self.obj.isel({dim: slice(int(start), int(stop))})
+ 
+-            counts = window.count(dim=self.dim[0])
+-            window = window.where(counts >= self.min_periods)
++            counts = window_obj.count(dim=dim)
++            window_obj = window_obj.where(counts >= self.min_periods)
+ 
+-            yield (label, window)
++            yield (label, window_obj)
+ 
+     def construct(
+         self,

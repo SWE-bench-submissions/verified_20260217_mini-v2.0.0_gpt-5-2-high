@@ -1,0 +1,24 @@
+diff --git a/django/db/models/sql/query.py b/django/db/models/sql/query.py
+index 6629a1fd51..15236dbecc 100644
+--- a/django/db/models/sql/query.py
++++ b/django/db/models/sql/query.py
+@@ -1062,6 +1062,19 @@ class Query(BaseExpression):
+             if col.alias in self.external_aliases
+         ]
+ 
++    def get_group_by_cols(self, alias=None):
++        """Return columns that must appear in the outer query's GROUP BY.
++
++        When this Query is used as a subquery expression (e.g. as the RHS of an
++        __in lookup), including the whole subquery in the GROUP BY is both
++        unnecessary and, for default (multi-column) selects, invalid on many
++        backends. Only columns from the outer query referenced by this subquery
++        need to be grouped.
++        """
++        if alias:
++            return [Ref(alias, self)]
++        return self.get_external_cols()
++
+     def as_sql(self, compiler, connection):
+         sql, params = self.get_compiler(connection=connection).as_sql()
+         if self.subquery:

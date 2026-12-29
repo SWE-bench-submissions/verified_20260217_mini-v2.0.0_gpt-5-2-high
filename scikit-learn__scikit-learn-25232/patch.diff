@@ -1,0 +1,131 @@
+diff --git a/sklearn/impute/_iterative.py b/sklearn/impute/_iterative.py
+index 1d918bc0c..00f1d0b27 100644
+--- a/sklearn/impute/_iterative.py
++++ b/sklearn/impute/_iterative.py
+@@ -117,6 +117,19 @@ class IterativeImputer(_BaseImputer):
+         Which strategy to use to initialize the missing values. Same as the
+         `strategy` parameter in :class:`~sklearn.impute.SimpleImputer`.
+ 
++    fill_value : str or numerical value, default=None
++        When `initial_strategy="constant"`, `fill_value` is used to replace all
++        occurrences of `missing_values`.
++
++        If `None`, `fill_value` will be 0 when imputing numerical data.
++
++        .. note::
++
++            `fill_value` can be set to `np.nan` to keep missing values as-is in
++            the initial imputation round. This can be useful when the
++            underlying estimator can natively handle missing values (e.g.
++            some decision tree-based estimators).
++
+     imputation_order : {'ascending', 'descending', 'roman', 'arabic', \
+             'random'}, default='ascending'
+         The order in which the features will be imputed. Possible values:
+@@ -281,6 +294,8 @@ class IterativeImputer(_BaseImputer):
+         "initial_strategy": [
+             StrOptions({"mean", "median", "most_frequent", "constant"})
+         ],
++        "fill_value": "no_validation",  # any object is valid
++
+         "imputation_order": [
+             StrOptions({"ascending", "descending", "roman", "arabic", "random"})
+         ],
+@@ -301,6 +316,7 @@ class IterativeImputer(_BaseImputer):
+         tol=1e-3,
+         n_nearest_features=None,
+         initial_strategy="mean",
++        fill_value=None,
+         imputation_order="ascending",
+         skip_complete=False,
+         min_value=-np.inf,
+@@ -322,6 +338,7 @@ class IterativeImputer(_BaseImputer):
+         self.tol = tol
+         self.n_nearest_features = n_nearest_features
+         self.initial_strategy = initial_strategy
++        self.fill_value = fill_value
+         self.imputation_order = imputation_order
+         self.skip_complete = skip_complete
+         self.min_value = min_value
+@@ -613,24 +630,42 @@ class IterativeImputer(_BaseImputer):
+             self.initial_imputer_ = SimpleImputer(
+                 missing_values=self.missing_values,
+                 strategy=self.initial_strategy,
++                fill_value=self.fill_value,
+                 keep_empty_features=self.keep_empty_features,
+             )
+             X_filled = self.initial_imputer_.fit_transform(X)
+         else:
+             X_filled = self.initial_imputer_.transform(X)
++        if in_fit:
++            # Features entirely missing at fit time cannot be imputed by the
++            # iterative procedure (no observed target values).
++            self._fit_empty_feature_mask_ = np.all(X_missing_mask, axis=0)
++            if self.keep_empty_features:
++                self._valid_features_mask_ = np.ones(X.shape[1], dtype=bool)
++            else:
++                self._valid_features_mask_ = ~self._fit_empty_feature_mask_
++
++        valid_features_mask = getattr(self, "_valid_features_mask_", None)
++        if valid_features_mask is None:
++            # Fallback for safety: rely on the initial imputer statistics.
++            valid_features_mask = np.logical_not(
++                _get_mask(self.initial_imputer_.statistics_, np.nan)
++            )
++            self._valid_features_mask_ = valid_features_mask
+ 
+-        valid_mask = np.flatnonzero(
+-            np.logical_not(np.isnan(self.initial_imputer_.statistics_))
+-        )
++        valid_idx = np.flatnonzero(valid_features_mask)
+ 
+         if not self.keep_empty_features:
+-            # drop empty features
+-            Xt = X[:, valid_mask]
+-            mask_missing_values = mask_missing_values[:, valid_mask]
++            # Drop features that were entirely missing at fit time.
++            Xt = X[:, valid_idx]
++            mask_missing_values = mask_missing_values[:, valid_idx]
++
++            # X_filled can either have the same number of features as X
++            # (e.g. for initial_strategy='constant') or already have empty
++            # features removed by the initial imputer.
++            if X_filled.shape[1] == X.shape[1]:
++                X_filled = X_filled[:, valid_idx]
+         else:
+-            # mark empty features as not missing and keep the original
+-            # imputation
+-            mask_missing_values[:, valid_mask] = True
+             Xt = X
+ 
+         return Xt, X_filled, mask_missing_values, X_missing_mask
+@@ -728,6 +763,16 @@ class IterativeImputer(_BaseImputer):
+         # and a better way would be good.
+         # see: https://goo.gl/KyCNwj and subsequent comments
+         ordered_idx = self._get_ordered_idx(mask_missing_values)
++        if self.keep_empty_features and hasattr(self, "_fit_empty_feature_mask_"):
++            ordered_idx = ordered_idx[~self._fit_empty_feature_mask_[ordered_idx]]
++
++        if len(ordered_idx) == 0:
++            # Nothing to iteratively impute: either all features are complete or
++            # the only features with missing values were entirely missing at fit
++            # time.
++            self.n_iter_ = 0
++            return super()._concatenate_indicator(Xt, X_indicator)
++
+         self.n_features_with_missing_ = len(ordered_idx)
+ 
+         abs_corr_mat = self._get_abs_corr_mat(Xt)
+@@ -885,5 +930,11 @@ class IterativeImputer(_BaseImputer):
+             Transformed feature names.
+         """
+         input_features = _check_feature_names_in(self, input_features)
+-        names = self.initial_imputer_.get_feature_names_out(input_features)
++
++        valid_features_mask = getattr(self, "_valid_features_mask_", None)
++        if valid_features_mask is None:
++            names = self.initial_imputer_.get_feature_names_out(input_features)
++        else:
++            names = input_features[valid_features_mask]
++
+         return self._concatenate_indicator_feature_names_out(names, input_features)

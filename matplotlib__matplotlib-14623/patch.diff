@@ -1,0 +1,34 @@
+diff --git a/lib/matplotlib/axes/_base.py b/lib/matplotlib/axes/_base.py
+index da2dea6f5..d04ad8249 100644
+--- a/lib/matplotlib/axes/_base.py
++++ b/lib/matplotlib/axes/_base.py
+@@ -3264,7 +3264,15 @@ class _AxesBase(martist.Artist):
+             cbook._warn_external(
+                 f"Attempting to set identical left == right == {left} results "
+                 f"in singular transformations; automatically expanding.")
+-        left, right = self.xaxis.get_major_locator().nonsingular(left, right)
++        # The locator's nonsingular method is used to expand (left, right)
++        # when they would otherwise result in singular transformations.
++        # However, some locators (notably LogLocator) always enforce
++        # increasing limits, which prevents users from inverting an axis by
++        # passing limits in reverse order.  Preserve the input direction.
++        reverse = left > right
++        vmin, vmax = (right, left) if reverse else (left, right)
++        vmin, vmax = self.xaxis.get_major_locator().nonsingular(vmin, vmax)
++        left, right = (vmax, vmin) if reverse else (vmin, vmax)
+         left, right = self.xaxis.limit_range_for_scale(left, right)
+ 
+         self.viewLim.intervalx = (left, right)
+@@ -3644,7 +3652,11 @@ class _AxesBase(martist.Artist):
+                 f"Attempting to set identical bottom == top == {bottom} "
+                 f"results in singular transformations; automatically "
+                 f"expanding.")
+-        bottom, top = self.yaxis.get_major_locator().nonsingular(bottom, top)
++        # See set_xlim for why we preserve the input direction here.
++        reverse = bottom > top
++        vmin, vmax = (top, bottom) if reverse else (bottom, top)
++        vmin, vmax = self.yaxis.get_major_locator().nonsingular(vmin, vmax)
++        bottom, top = (vmax, vmin) if reverse else (vmin, vmax)
+         bottom, top = self.yaxis.limit_range_for_scale(bottom, top)
+ 
+         self.viewLim.intervaly = (bottom, top)

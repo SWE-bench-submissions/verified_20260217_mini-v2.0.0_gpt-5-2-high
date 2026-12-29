@@ -1,0 +1,113 @@
+diff --git a/django/contrib/admin/options.py b/django/contrib/admin/options.py
+index 66f3396a6b..3bb7585cc1 100644
+--- a/django/contrib/admin/options.py
++++ b/django/contrib/admin/options.py
+@@ -16,7 +16,8 @@ from django.contrib.admin.exceptions import DisallowedModelAdminToField
+ from django.contrib.admin.templatetags.admin_urls import add_preserved_filters
+ from django.contrib.admin.utils import (
+     NestedObjects, construct_change_message, flatten_fieldsets,
+-    get_deleted_objects, lookup_spawns_duplicates, model_format_dict,
++    get_deleted_objects, lookup_spawns_duplicates, lookup_spawns_multivalued_relations,
++    model_format_dict,
+     model_ngettext, quote, unquote,
+ )
+ from django.contrib.admin.widgets import (
+@@ -1031,18 +1032,48 @@ class ModelAdmin(BaseModelAdmin):
+         if search_fields and search_term:
+             orm_lookups = [construct_search(str(search_field))
+                            for search_field in search_fields]
+-            for bit in smart_split(search_term):
+-                if bit.startswith(('"', "'")) and bit[0] == bit[-1]:
+-                    bit = unescape_string_literal(bit)
+-                or_queries = models.Q(
+-                    *((orm_lookup, bit) for orm_lookup in orm_lookups),
+-                    _connector=models.Q.OR,
++            bits = list(smart_split(search_term))
++            use_exists = False
++            if bits:
++                # When searching across multi-valued relations (e.g.
++                # many-to-many or reverse foreign keys), applying each search
++                # term with successive filter() calls may generate a new JOIN
++                # for every term. This can lead to very large, slow queries.
++                #
++                # Use correlated EXISTS subqueries for each term to preserve
++                # search semantics while avoiding JOIN multiplication.
++                use_exists = len(bits) > 1 and any(
++                    lookup_spawns_multivalued_relations(self.opts, search_spec)
++                    for search_spec in orm_lookups
+                 )
+-                queryset = queryset.filter(or_queries)
++
++                if use_exists:
++                    base_queryset = queryset.select_related(None)
++                    for bit in bits:
++                        if bit.startswith(('"', "'")) and bit[0] == bit[-1]:
++                            bit = unescape_string_literal(bit)
++                        or_queries = models.Q(
++                            *((orm_lookup, bit) for orm_lookup in orm_lookups),
++                            _connector=models.Q.OR,
++                        )
++                        term_qs = base_queryset.filter(
++                            or_queries,
++                            pk=models.OuterRef('pk'),
++                        ).order_by()
++                        queryset = queryset.filter(models.Exists(term_qs))
++                else:
++                    for bit in bits:
++                        if bit.startswith(('"', "'")) and bit[0] == bit[-1]:
++                            bit = unescape_string_literal(bit)
++                        or_queries = models.Q(
++                            *((orm_lookup, bit) for orm_lookup in orm_lookups),
++                            _connector=models.Q.OR,
++                        )
++                        queryset = queryset.filter(or_queries)
+             may_have_duplicates |= any(
+                 lookup_spawns_duplicates(self.opts, search_spec)
+                 for search_spec in orm_lookups
+-            )
++            ) and not use_exists
+         return queryset, may_have_duplicates
+ 
+     def get_preserved_filters(self, request):
+diff --git a/django/contrib/admin/utils.py b/django/contrib/admin/utils.py
+index 42d0d96ea6..fc8a7ad4e4 100644
+--- a/django/contrib/admin/utils.py
++++ b/django/contrib/admin/utils.py
+@@ -51,6 +51,37 @@ def lookup_spawns_duplicates(opts, lookup_path):
+     return False
+ 
+ 
++def lookup_spawns_multivalued_relations(opts, lookup_path):
++    """
++    Return True if the given lookup path contains a multi-valued relation.
++
++    This includes many-to-many relations and reverse foreign keys that aren't
++    unique (i.e. allow multiple related objects).
++    """
++    lookup_fields = lookup_path.split(LOOKUP_SEP)
++    for field_name in lookup_fields:
++        if field_name == 'pk':
++            field_name = opts.pk.name
++        try:
++            field = opts.get_field(field_name)
++        except FieldDoesNotExist:
++            # Ignore query lookups.
++            continue
++        else:
++            if hasattr(field, 'path_infos'):
++                path_info = field.path_infos
++                opts = path_info[-1].to_opts
++                if any(
++                    path.m2m or (
++                        not path.direct and
++                        not getattr(path.join_field, 'unique', False)
++                    )
++                    for path in path_info
++                ):
++                    return True
++    return False
++
++
+ def prepare_lookup_value(key, value, separator=','):
+     """
+     Return a lookup value prepared to be used in queryset filtering.

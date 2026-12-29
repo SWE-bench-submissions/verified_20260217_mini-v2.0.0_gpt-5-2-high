@@ -1,0 +1,85 @@
+diff --git a/sympy/core/add.py b/sympy/core/add.py
+index 83a5f2aed..c1d6e7057 100644
+--- a/sympy/core/add.py
++++ b/sympy/core/add.py
+@@ -534,37 +534,62 @@ def _eval_is_zero(self):
+             # issue 10528: there is no way to know if a nc symbol
+             # is zero or not
+             return
+-        nz = []
+-        z = 0
+-        im_or_z = False
+-        im = False
++
++        real_nz = []
++        real_z = 0
++        # For terms that are known to be purely imaginary (or possibly 0), we
++        # keep their real coefficients so that cancellation like I + (-I) can
++        # be detected. In particular, if a is imaginary then -I*a is real.
++        imag_coeff = []
++
+         for a in self.args:
+             if a.is_real:
+-                if a.is_zero:
+-                    z += 1
+-                elif a.is_zero is False:
+-                    nz.append(a)
++                az = a.is_zero
++                if az:
++                    real_z += 1
++                elif az is False:
++                    real_nz.append(a)
+                 else:
+                     return
+             elif a.is_imaginary:
+-                im = True
++                imag_coeff.append(-S.ImaginaryUnit*a)
+             elif (S.ImaginaryUnit*a).is_real:
+-                im_or_z = True
++                # a is either imaginary or 0
++                imag_coeff.append(-S.ImaginaryUnit*a)
+             else:
+                 return
+-        if z == len(self.args):
++
++        if real_z == len(self.args):
+             return True
+-        if len(nz) == len(self.args):
+-            return None
+-        b = self.func(*nz)
+-        if b.is_zero:
+-            if not im_or_z and not im:
++
++        # Purely real case (avoid recursion by sticking with the older logic).
++        if not imag_coeff:
++            if len(real_nz) == len(self.args):
++                return None
++            b = self.func(*real_nz)
++            bz = b.is_zero
++            if bz:
+                 return True
+-            if im and not im_or_z:
++            if bz is False:
+                 return False
+-        if b.is_zero is False:
++            return None
++
++        # Mixed real/imaginary (including purely imaginary): an Add is zero iff
++        # both its real and imaginary parts are zero.
++        re = self.func(*real_nz) if real_nz else S.Zero
++        rez = re.is_zero
++        if rez is False:
+             return False
+ 
++        im = self.func(*imag_coeff)
++        imz = im.is_zero
++        if imz is False:
++            return False
++
++        if rez and imz:
++            return True
++        return None
++
+     def _eval_is_odd(self):
+         l = [f for f in self.args if not (f.is_even is True)]
+         if not l:

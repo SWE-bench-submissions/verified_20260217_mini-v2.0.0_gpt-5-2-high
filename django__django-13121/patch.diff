@@ -1,0 +1,55 @@
+diff --git a/django/db/models/expressions.py b/django/db/models/expressions.py
+index a156c5e881..a6bcc1d1bf 100644
+--- a/django/db/models/expressions.py
++++ b/django/db/models/expressions.py
+@@ -493,6 +493,50 @@ class DurationExpression(CombinedExpression):
+ 
+     def as_sql(self, compiler, connection):
+         connection.ops.check_expression_support(self)
++
++        def is_duration(expr):
++            if isinstance(expr, DurationValue):
++                return True
++            try:
++                return expr.output_field.get_internal_type() == 'DurationField'
++            except (AttributeError, FieldError):
++                return False
++
++        # If this is a duration-only operation on a backend that doesn't have a
++        # native duration type, use numeric microsecond arithmetic rather than
++        # backend-specific interval functions. This prevents SQLite from
++        # returning stringified timedeltas and MySQL from producing values that
++        # can't be converted back to timedelta objects.
++        if (
++            not connection.features.has_native_duration_field and
++            self.connector in {'+', '-'} and
++            is_duration(self.lhs) and
++            is_duration(self.rhs)
++        ):
++            expressions = []
++            expression_params = []
++
++            def compile_side(side):
++                # DurationValue renders as an interval literal on some backends
++                # (e.g. MySQL). For duration-only arithmetic, compile it as a
++                # regular parameter so it represents microseconds.
++                if isinstance(side, DurationValue):
++                    value = Value(side.value, output_field=fields.DurationField())
++                    value.for_save = getattr(side, 'for_save', False)
++                    side = value
++                return compiler.compile(side)
++
++            sql, params = compile_side(self.lhs)
++            expressions.append(sql)
++            expression_params.extend(params)
++            sql, params = compile_side(self.rhs)
++            expressions.append(sql)
++            expression_params.extend(params)
++
++            expression_wrapper = '(%s)'
++            sql = connection.ops.combine_expression(self.connector, expressions)
++            return expression_wrapper % sql, expression_params
++
+         expressions = []
+         expression_params = []
+         sql, params = self.compile(self.lhs, compiler, connection)

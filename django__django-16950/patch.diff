@@ -1,0 +1,39 @@
+diff --git a/django/forms/models.py b/django/forms/models.py
+index 3fa04b821f..ccd8f56e28 100644
+--- a/django/forms/models.py
++++ b/django/forms/models.py
+@@ -1178,7 +1178,12 @@ class BaseInlineFormSet(BaseModelFormSet):
+             else:
+                 to_field = self.instance._meta.pk
+             if to_field.has_default():
+-                setattr(self.instance, to_field.attname, None)
++                # Don't mutate the parent instance as it may be shared with the
++                # parent ModelForm instance and saved afterwards (e.g. in the
++                # Django admin). Instead, force a blank initial value so that
++                # the generated default doesn't need to be stable across the
++                # GET and POST of the add form.
++                kwargs["initial"] = None
+ 
+         form.fields[name] = InlineForeignKeyField(self.instance, **kwargs)
+ 
+@@ -1351,10 +1356,16 @@ class InlineForeignKeyField(Field):
+         self.pk_field = pk_field
+         self.to_field = to_field
+         if self.parent_instance is not None:
+-            if self.to_field:
+-                kwargs["initial"] = getattr(self.parent_instance, self.to_field)
+-            else:
+-                kwargs["initial"] = self.parent_instance.pk
++            # Allow callers (e.g. inline formsets) to override the initial
++            # value. This is particularly important when the parent instance is
++            # being added and the referenced field has a default (e.g. a
++            # UUIDField with default=uuid.uuid4) as the default value will be
++            # regenerated between the GET and POST requests.
++            if "initial" not in kwargs:
++                if self.to_field:
++                    kwargs["initial"] = getattr(self.parent_instance, self.to_field)
++                else:
++                    kwargs["initial"] = self.parent_instance.pk
+         kwargs["required"] = False
+         super().__init__(*args, **kwargs)
+ 

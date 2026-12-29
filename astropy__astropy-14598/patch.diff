@@ -1,0 +1,20 @@
+diff --git a/astropy/io/fits/card.py b/astropy/io/fits/card.py
+index 1b3285ddc..6f09a9fef 100644
+--- a/astropy/io/fits/card.py
++++ b/astropy/io/fits/card.py
+@@ -859,7 +859,14 @@ class Card(_Verify):
+                     return kw, vc
+ 
+                 value = m.group("strg") or ""
+-                value = value.rstrip().replace("''", "'")
++                # NOTE: Keep the FITS string escaping (two single-quotes represent
++                # one quote character) intact while recombining CONTINUE
++                # cards. The combined value/comment string returned by _split
++                # is re-parsed later by _parse_value(), which performs the
++                # unescaping. If we unescape here too, embedded quotes (in
++                # particular at CONTINUE boundaries) can be unescaped twice and
++                # lead to data loss.
++                value = value.rstrip()
+                 if value and value[-1] == "&":
+                     value = value[:-1]
+                 values.append(value)

@@ -1,0 +1,36 @@
+diff --git a/django/db/models/fields/related.py b/django/db/models/fields/related.py
+index c2aea9c730..55883366ef 100644
+--- a/django/db/models/fields/related.py
++++ b/django/db/models/fields/related.py
+@@ -579,10 +579,30 @@ class ForeignObject(RelatedField):
+         kwargs['from_fields'] = self.from_fields
+         kwargs['to_fields'] = self.to_fields
+ 
++        def normalize_to_model_reference(to_model):
++            """Normalize a string model reference for serialization.
++
++            Only normalize the model name portion. Lowercasing the entire
++            reference breaks apps with mixed-case labels.
++            """
++            if to_model == RECURSIVE_RELATIONSHIP_CONSTANT:
++                return to_model
++            if '.' in to_model:
++                app_label, model_name = to_model.split('.', 1)
++                return '%s.%s' % (app_label, model_name.lower())
++            return to_model.lower()
++
+         if self.remote_field.parent_link:
+             kwargs['parent_link'] = self.remote_field.parent_link
+         if isinstance(self.remote_field.model, str):
+-            kwargs['to'] = self.remote_field.model.lower()
++            to_model = self.remote_field.model
++            if hasattr(to_model, 'setting_name'):
++                kwargs['to'] = SettingsReference(
++                    normalize_to_model_reference(str(to_model)),
++                    to_model.setting_name,
++                )
++            else:
++                kwargs['to'] = normalize_to_model_reference(to_model)
+         else:
+             kwargs['to'] = self.remote_field.model._meta.label_lower
+         # If swappable is True, then see if we're actually pointing to the target

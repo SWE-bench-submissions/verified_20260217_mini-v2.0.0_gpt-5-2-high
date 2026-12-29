@@ -1,0 +1,66 @@
+diff --git a/src/_pytest/mark/expression.py b/src/_pytest/mark/expression.py
+index 04c73411a..01e2ab2e2 100644
+--- a/src/_pytest/mark/expression.py
++++ b/src/_pytest/mark/expression.py
+@@ -39,6 +39,42 @@ __all__ = [
+ ]
+ 
+ 
++def _make_str_constant(value: str) -> ast.expr:
++    """Return an AST string literal compatible across Python versions."""
++
++    # Python 3.8+ has `ast.Constant`, while older versions use `ast.Str`.
++    constant = getattr(ast, "Constant", None)
++    if constant is not None:
++        return constant(value)  # type: ignore[call-arg]
++    return ast.Str(value)
++
++
++def _make_identifier_lookup(name: str) -> ast.expr:
++    """Return an AST expression that evaluates an identifier using the matcher.
++
++    Historically we used ``ast.Name`` nodes for identifiers and relied on
++    ``eval`` doing a locals lookup.
++
++    However, CPython forbids creating ``ast.Name`` nodes with ids ``True``,
++    ``False`` and ``None`` (debug builds assert, release builds raise
++    ``ValueError``), which can crash/abort the interpreter when compiling the
++    generated AST.
++
++    Using a subscript avoids those restrictions and keeps allowing arbitrary
++    identifier strings.
++    """
++
++    key = _make_str_constant(name)
++    if hasattr(ast, "Index"):
++        # Python < 3.9.
++        slice_node: ast.AST = ast.Index(key)  # type: ignore[attr-defined]
++    else:
++        slice_node = key
++    return ast.Subscript(
++        ast.Name("__pytest_matcher__", ast.Load()), slice_node, ast.Load()
++    )
++
++
+ class TokenType(enum.Enum):
+     LPAREN = "left parenthesis"
+     RPAREN = "right parenthesis"
+@@ -161,7 +197,7 @@ def not_expr(s: Scanner) -> ast.expr:
+         return ret
+     ident = s.accept(TokenType.IDENT)
+     if ident:
+-        return ast.Name(ident.value, ast.Load())
++        return _make_identifier_lookup(ident.value)
+     s.reject((TokenType.NOT, TokenType.LPAREN, TokenType.IDENT))
+ 
+ 
+@@ -213,6 +249,8 @@ class Expression:
+         Returns whether the expression matches or not.
+         """
+         ret = eval(
+-            self.code, {"__builtins__": {}}, MatcherAdapter(matcher)
++            self.code,
++            {"__builtins__": {}, "__pytest_matcher__": MatcherAdapter(matcher)},
++            {},
+         )  # type: bool
+         return ret

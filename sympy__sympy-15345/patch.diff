@@ -1,0 +1,33 @@
+diff --git a/sympy/printing/mathematica.py b/sympy/printing/mathematica.py
+index ea7e3a2d9..7ab91331a 100644
+--- a/sympy/printing/mathematica.py
++++ b/sympy/printing/mathematica.py
+@@ -101,6 +101,28 @@ def _print_Function(self, expr):
+                     return "%s[%s]" % (mfunc, self.stringify(expr.args, ", "))
+         return expr.func.__name__ + "[%s]" % self.stringify(expr.args, ", ")
+ 
++    # CodePrinter defines `_print_Expr = _print_Function` at class creation time.
++    # Since we override `_print_Function` to use Mathematica square brackets,
++    # we must update this alias so that `Expr`-level fallback uses the
++    # correct Mathematica function application syntax (e.g. for Max/Min).
++    _print_Expr = _print_Function
++
++    def _print_Application(self, expr):
++        """Print instances of :class:`~sympy.core.function.Application` using
++        Mathematica function call syntax.
++
++        Some SymPy callables (e.g. ``Max``/``Min``) are not subclasses of
++        :class:`~sympy.core.function.Function`, so they do not get dispatched to
++        ``_print_Function``.  Mathematica uses square brackets for function
++        application (``Head[arg1, arg2, ...]``).
++        """
++        if expr.func.__name__ in self.known_functions:
++            cond_mfunc = self.known_functions[expr.func.__name__]
++            for cond, mfunc in cond_mfunc:
++                if cond(*expr.args):
++                    return "%s[%s]" % (mfunc, self.stringify(expr.args, ", "))
++        return expr.func.__name__ + "[%s]" % self.stringify(expr.args, ", ")
++
+     def _print_Integral(self, expr):
+         if len(expr.variables) == 1 and not expr.limits[0][1:]:
+             args = [expr.args[0], expr.variables[0]]

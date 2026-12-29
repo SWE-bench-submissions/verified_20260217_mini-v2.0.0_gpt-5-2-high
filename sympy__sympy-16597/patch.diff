@@ -1,0 +1,27 @@
+diff --git a/sympy/core/assumptions.py b/sympy/core/assumptions.py
+index ce4dd30f2..3f63d2436 100644
+--- a/sympy/core/assumptions.py
++++ b/sympy/core/assumptions.py
+@@ -222,6 +222,22 @@ def __init__(self, facts=None):
+         if facts:
+             self.deduce_all_facts(facts)
+ 
++    def deduce_all_facts(self, facts):
++        """Deduce all consequences of *facts* and apply std extensions.
++
++        In SymPy, parity (odd/even) is only defined for finite integers.
++        We enforce that relationship here rather than encoding it directly
++        in the rule table because the rule engine automatically adds
++        contrapositives for alpha rules.
++        """
++        super(StdFactKB, self).deduce_all_facts(facts)
++
++        # If an expression is known to be odd/even then it must be finite.
++        # Do not infer the converse (non-finite -> not odd/even).
++        if self.get('odd') is True or self.get('even') is True:
++            if self.get('finite') is not True:
++                super(StdFactKB, self).deduce_all_facts([('finite', True)])
++
+     def copy(self):
+         return self.__class__(self)
+ 

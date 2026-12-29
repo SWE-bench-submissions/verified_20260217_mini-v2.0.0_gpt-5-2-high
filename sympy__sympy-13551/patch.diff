@@ -1,0 +1,174 @@
+diff --git a/sympy/concrete/products.py b/sympy/concrete/products.py
+index 66aafde2d..812b59c2d 100644
+--- a/sympy/concrete/products.py
++++ b/sympy/concrete/products.py
+@@ -275,19 +275,40 @@ def _eval_product(self, term, limits):
+             return poly.LC()**(n - a + 1) * A * B
+ 
+         elif term.is_Add:
+-            p, q = term.as_numer_denom()
+-            q = self._eval_product(q, (k, a, n))
+-            if q.is_Number:
+-
+-                # There is expression, which couldn't change by
+-                # as_numer_denom(). E.g. n**(2/3) + 1 --> (n**(2/3) + 1, 1).
+-                # We have to catch this case.
++            # A product does not, in general, distribute over addition. The
++            # implementation below only handles special additive forms and
++            # otherwise returns ``None`` so the Product remains unevaluated.
+ 
+-                p = sum([self._eval_product(i, (k, a, n)) for i in p.as_coeff_Add()])
+-            else:
+-                p = self._eval_product(p, (k, a, n))
+-            return p / q
++            # First handle rational expressions by splitting numerator and
++            # denominator:  Prod(p/q) = Prod(p)/Prod(q).
++            p, q = term.as_numer_denom()
++            if q is not S.One:
++                P = self._eval_product(p, (k, a, n))
++                Q = self._eval_product(q, (k, a, n))
++                if P is not None and Q is not None:
++                    return P / Q
++                return None
+ 
++            # Try to recognize a q-geometric additive term of the form
++            # ``A + B*q**k`` with ``A, B, q`` independent of ``k``.
++            from sympy.functions import q_pochhammer
++
++            A, Bqk = term.as_independent(k, as_Add=True)
++            if (A is not S.Zero and not A.has(k) and Bqk is not S.Zero and
++                    not Bqk.is_Add):
++                coeff, kpart = Bqk.as_independent(k, as_Add=False)
++                if kpart.is_Pow and not kpart.base.has(k):
++                    base, exp = kpart.as_base_exp()
++                    exp = exp.expand()
++                    m = exp.coeff(k)
++                    c = exp - m*k
++                    if m is not S.Zero and not c.has(k) and base.is_positive is True:
++                        qbase = base**m
++                        B = coeff*base**c
++                        N = n - a + 1
++                        return A**N * q_pochhammer(-B/A*qbase**a, qbase, N)
++
++            return None
+         elif term.is_Mul:
+             exclude, include = [], []
+ 
+diff --git a/sympy/core/basic.py b/sympy/core/basic.py
+index afcdd46be..276013d3a 100644
+--- a/sympy/core/basic.py
++++ b/sympy/core/basic.py
+@@ -1,6 +1,10 @@
+ """Base class for all the objects in SymPy"""
+ from __future__ import print_function, division
+-from collections import Mapping, defaultdict
++
++# ``Mapping`` was moved to ``collections.abc`` in Python 3.3 and removed from
++# ``collections`` in Python 3.11.
++from collections import defaultdict
++from collections.abc import Mapping
+ from itertools import chain
+ 
+ from .assumptions import BasicMeta, ManagedProperties
+diff --git a/sympy/core/containers.py b/sympy/core/containers.py
+index 15abd93e3..8ac11e7ec 100644
+--- a/sympy/core/containers.py
++++ b/sympy/core/containers.py
+@@ -268,7 +268,7 @@ def _sorted_args(self):
+         return tuple(sorted(self.args, key=default_sort_key))
+ 
+ 
+-class OrderedSet(collections.MutableSet):
++class OrderedSet(collections.abc.MutableSet):
+     def __init__(self, iterable=None):
+         if iterable:
+             self.map = collections.OrderedDict((item, None) for item in iterable)
+diff --git a/sympy/functions/__init__.py b/sympy/functions/__init__.py
+index 0c8fda287..96fc33048 100644
+--- a/sympy/functions/__init__.py
++++ b/sympy/functions/__init__.py
+@@ -6,7 +6,8 @@
+ """
+ 
+ from sympy.functions.combinatorial.factorials import (factorial, factorial2,
+-        rf, ff, binomial, RisingFactorial, FallingFactorial, subfactorial)
++        rf, ff, binomial, RisingFactorial, FallingFactorial, subfactorial,
++        q_pochhammer)
+ from sympy.functions.combinatorial.numbers import (fibonacci, lucas, harmonic,
+         bernoulli, bell, euler, catalan, genocchi)
+ from sympy.functions.elementary.miscellaneous import (sqrt, root, Min, Max,
+diff --git a/sympy/functions/combinatorial/factorials.py b/sympy/functions/combinatorial/factorials.py
+index 482ee77d6..20d914547 100644
+--- a/sympy/functions/combinatorial/factorials.py
++++ b/sympy/functions/combinatorial/factorials.py
+@@ -695,6 +695,57 @@ def _sage_(self):
+ rf = RisingFactorial
+ ff = FallingFactorial
+ 
++###############################################################################
++############################## q-POCHHAMMER #################################
++###############################################################################
++
++
++class q_pochhammer(CombinatorialFunction):
++    r"""The q-Pochhammer symbol.
++
++    It is defined (for integer ``n``) as
++
++    .. math::
++
++        (a; q)_n = \prod_{k=0}^{n-1} (1 - a q^k)
++
++    Notes
++    =====
++
++    This function is primarily used as a compact representation of finite
++    products that are geometric in the index.
++    """
++
++    @classmethod
++    def eval(cls, a, q, n):
++        a = sympify(a)
++        q = sympify(q)
++        n = sympify(n)
++
++        if a is S.NaN or q is S.NaN or n is S.NaN:
++            return S.NaN
++
++        if a is S.Zero:
++            return S.One
++
++        if n.is_Integer:
++            if n is S.Zero:
++                return S.One
++
++            if n is S.One:
++                return S.One - a
++
++            if n.is_positive:
++                if q is S.One:
++                    return (S.One - a)**n
++                # Use an explicit product for integer n.
++                return reduce(lambda r, i: r*(S.One - a*q**i), range(int(n)), S.One)
++
++            if n.is_negative:
++                m = -int(n)
++                # (a; q)_{-m} = 1/(a*q**(-m); q)_m
++                return S.One/q_pochhammer(a*q**(-m), q, m)
++
+ ###############################################################################
+ ########################### BINOMIAL COEFFICIENTS #############################
+ ###############################################################################
+diff --git a/sympy/plotting/plot.py b/sympy/plotting/plot.py
+index b3b0237d1..0b959a43a 100644
+--- a/sympy/plotting/plot.py
++++ b/sympy/plotting/plot.py
+@@ -25,7 +25,7 @@
+ from __future__ import print_function, division
+ 
+ import inspect
+-from collections import Callable
++from collections.abc import Callable
+ import warnings
+ import sys
+ 

@@ -1,0 +1,53 @@
+diff --git a/lib/matplotlib/widgets.py b/lib/matplotlib/widgets.py
+index a199e45d4..9de618a29 100644
+--- a/lib/matplotlib/widgets.py
++++ b/lib/matplotlib/widgets.py
+@@ -2149,7 +2149,12 @@ class SpanSelector(_SelectorWidget):
+                                visible=False,
+                                **self._rectprops)
+ 
+-        self.ax.add_patch(self._rect)
++        # Do not use ``ax.add_patch`` here as that would update the Axes'
++        # data limits (and thus potentially affect autoscaling).
++        #
++        # The selector's artists are purely interactive affordances and should
++        # not influence the view limits.
++        self.ax.add_artist(self._rect)
+         if len(self.artists) > 0:
+             self.artists[0] = self._rect
+         else:
+@@ -2364,12 +2369,30 @@ class ToolLineHandles:
+ 
+         if line_props is None:
+             line_props = {}
+-        line_props.update({'visible': False, 'animated': useblit})
++        line_props = {**line_props, 'visible': False, 'animated': useblit}
++        # These handles are interactive-only; prevent them from showing up in
++        # legends by default.
++        line_props.setdefault('label', '_nolegend_')
++        # Ensure we control the transform (and avoid users passing it through).
++        line_props.pop('transform', None)
+ 
+-        line_fun = ax.axvline if self.direction == 'horizontal' else ax.axhline
+-        self._line_props = line_props
++        if self.direction == 'horizontal':
++            # Vertical lines at *positions*.
++            trans = ax.get_xaxis_transform(which='grid')
++            lines = [Line2D([p, p], [0, 1], transform=trans, **line_props)
++                     for p in positions]
++        else:
++            # Horizontal lines at *positions*.
++            trans = ax.get_yaxis_transform(which='grid')
++            lines = [Line2D([0, 1], [p, p], transform=trans, **line_props)
++                     for p in positions]
+ 
+-        self.artists = [line_fun(p, **line_props) for p in positions]
++        self._line_props = line_props
++        self.artists = lines
++        # Do not use ``ax.add_line`` (or ``axhline`` / ``axvline``) as that
++        # updates data limits and may trigger autoscaling.
++        for line in self.artists:
++            ax.add_artist(line)
+ 
+     @property
+     def positions(self):

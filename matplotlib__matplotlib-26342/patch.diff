@@ -1,0 +1,41 @@
+diff --git a/lib/matplotlib/contour.py b/lib/matplotlib/contour.py
+index 3f84250b64..d5069dae08 100644
+--- a/lib/matplotlib/contour.py
++++ b/lib/matplotlib/contour.py
+@@ -977,6 +977,36 @@ class ContourSet(ContourLabeler, mcoll.Collection):
+                 self.axes.add_collection(col)
+         return self._old_style_split_collections
+ 
++    def set_paths(self, paths):
++        """Set the `.Path` objects used by this ContourSet.
++
++        Parameters
++        ----------
++        paths : list of `~matplotlib.path.Path`
++            The new paths. The number of paths must match the existing number
++            of contour levels.
++
++        Notes
++        -----
++        This method exists primarily to support external libraries (e.g. map
++        projections) that need to replace the contour geometry after creation.
++        """
++        paths = list(paths)
++        if self._paths is None:
++            self._paths = paths
++        else:
++            if len(paths) != len(self._paths):
++                raise ValueError(
++                    "paths must have the same length as the existing paths"
++                )
++            self._paths[:] = paths
++        # If the deprecated old-style split collections have already been
++        # created, keep them in sync.
++        if hasattr(self, "_old_style_split_collections"):
++            for pc, path in zip(self._old_style_split_collections, self._paths):
++                pc.set_paths([path] if len(path.vertices) else [])
++        self.stale = True
++
+     def get_transform(self):
+         """Return the `.Transform` instance used by this ContourSet."""
+         if self._transform is None:

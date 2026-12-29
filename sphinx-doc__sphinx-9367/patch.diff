@@ -1,0 +1,46 @@
+diff --git a/sphinx/pycode/ast.py b/sphinx/pycode/ast.py
+index f541ec0a9..3bc2b3bee 100644
+--- a/sphinx/pycode/ast.py
++++ b/sphinx/pycode/ast.py
+@@ -86,6 +86,19 @@ class _UnparseVisitor(ast.NodeVisitor):
+     def __init__(self, code: str = '') -> None:
+         self.code = code
+ 
++    def _visit_tuple_items(self, elts: List[ast.AST]) -> str:
++        """Unparse elements of a tuple.
++
++        In Python syntax, a single-element tuple requires a trailing comma
++        (e.g. ``(1,)``). When the AST contains an :class:`ast.Tuple` with only
++        one element, the unparser needs to emit the comma to preserve the tuple
++        semantics.
++        """
++        items = ", ".join(self.visit(e) for e in elts)
++        if len(elts) == 1:
++            items += ','
++        return items
++
+     def _visit_op(self, node: ast.AST) -> str:
+         return OPERATORS[node.__class__]
+     for _op in OPERATORS:
+@@ -201,10 +214,10 @@ class _UnparseVisitor(ast.NodeVisitor):
+             )
+ 
+         if is_simple_tuple(node.slice):
+-            elts = ", ".join(self.visit(e) for e in node.slice.elts)  # type: ignore
++            elts = self._visit_tuple_items(node.slice.elts)  # type: ignore
+             return "%s[%s]" % (self.visit(node.value), elts)
+         elif isinstance(node.slice, ast.Index) and is_simple_tuple(node.slice.value):
+-            elts = ", ".join(self.visit(e) for e in node.slice.value.elts)  # type: ignore
++            elts = self._visit_tuple_items(node.slice.value.elts)  # type: ignore
+             return "%s[%s]" % (self.visit(node.value), elts)
+         else:
+             return "%s[%s]" % (self.visit(node.value), self.visit(node.slice))
+@@ -214,7 +227,7 @@ class _UnparseVisitor(ast.NodeVisitor):
+ 
+     def visit_Tuple(self, node: ast.Tuple) -> str:
+         if node.elts:
+-            return "(" + ", ".join(self.visit(e) for e in node.elts) + ")"
++            return "(" + self._visit_tuple_items(node.elts) + ")"
+         else:
+             return "()"
+ 

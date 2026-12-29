@@ -1,0 +1,95 @@
+diff --git a/pylint/lint/pylinter.py b/pylint/lint/pylinter.py
+index 53345a6b..4646731a 100644
+--- a/pylint/lint/pylinter.py
++++ b/pylint/lint/pylinter.py
+@@ -564,30 +564,76 @@ class PyLinter(
+             if not msg.may_be_emitted():
+                 self._msgs_state[msg.msgid] = False
+ 
+-    @staticmethod
+-    def _discover_files(files_or_modules: Sequence[str]) -> Iterator[str]:
+-        """Discover python modules and packages in sub-directory.
++    def _discover_files(self, files_or_modules: Sequence[str]) -> Iterator[str]:
++        """Discover python modules and packages in a file system subtree.
++
++        This is used by :option:`--recursive`.
++
++        In contrast with :func:`~pylint.lint.expand_modules.expand_modules`, which
++        already respects the various ignore settings when expanding packages, this
++        method is responsible for pruning ignored directories and files while
++        walking the file system.
+ 
+-        Returns iterator of paths to discovered modules and packages.
++        Returns an iterator of paths to discovered modules and packages.
+         """
++
++        ignore_list = set(self.config.ignore)
++        ignore_list_re = self.config.ignore_patterns
++        ignore_list_paths_re = self.config.ignore_paths
++
++        def _is_ignored(element_basename: str, element_path: str) -> bool:
++            # For ignore-paths, match on normalized paths to avoid leading "./"
++            # causing a mismatch.
++            normalized_path = os.path.normpath(element_path)
++            return (
++                element_basename in ignore_list
++                or any(
++                    file_pattern.match(element_basename)
++                    for file_pattern in ignore_list_re
++                )
++                or any(
++                    file_pattern.match(normalized_path)
++                    for file_pattern in ignore_list_paths_re
++                )
++            )
++
+         for something in files_or_modules:
++            something = os.path.normpath(something)
++            if _is_ignored(os.path.basename(something), something):
++                continue
++
+             if os.path.isdir(something) and not os.path.isfile(
+                 os.path.join(something, "__init__.py")
+             ):
+-                skip_subtrees: list[str] = []
+-                for root, _, files in os.walk(something):
+-                    if any(root.startswith(s) for s in skip_subtrees):
+-                        # Skip subtree of already discovered package.
++                for root, dirs, files in os.walk(something):
++                    root = os.path.normpath(root)
++                    if _is_ignored(os.path.basename(root), root):
++                        # If the root itself is ignored, skip processing it and
++                        # prevent descent into its children.
++                        dirs[:] = []
+                         continue
++
++                    # Prune ignored directories early so we don't descend into them.
++                    kept_dirs: list[str] = []
++                    for dirname in dirs:
++                        full_dir = os.path.normpath(os.path.join(root, dirname))
++                        if not _is_ignored(dirname, full_dir):
++                            kept_dirs.append(dirname)
++                    dirs[:] = kept_dirs
++
+                     if "__init__.py" in files:
+-                        skip_subtrees.append(root)
++                        # Found a package. Yield the directory and do not recurse
++                        # into it, since expand_modules will handle it.
+                         yield root
++                        dirs[:] = []
+                     else:
+-                        yield from (
+-                            os.path.join(root, file)
+-                            for file in files
+-                            if file.endswith(".py")
+-                        )
++                        for filename in files:
++                            if not filename.endswith(".py"):
++                                continue
++                            full_file = os.path.normpath(os.path.join(root, filename))
++                            if _is_ignored(filename, full_file):
++                                continue
++                            yield full_file
+             else:
+                 yield something
+ 

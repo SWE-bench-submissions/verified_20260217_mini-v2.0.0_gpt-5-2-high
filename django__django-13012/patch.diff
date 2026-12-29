@@ -1,0 +1,28 @@
+diff --git a/django/db/models/expressions.py b/django/db/models/expressions.py
+index c1a76584f0..3e66cc9a85 100644
+--- a/django/db/models/expressions.py
++++ b/django/db/models/expressions.py
+@@ -866,6 +866,23 @@ class ExpressionWrapper(Expression):
+     def as_sql(self, compiler, connection):
+         return self.expression.as_sql(compiler, connection)
+ 
++    def get_group_by_cols(self, alias=None):
++        group_by_cols = self.expression.get_group_by_cols(alias=alias)
++        # ExpressionWrapper doesn't alter the SQL of the wrapped expression so
++        # its GROUP BY columns should match those of the wrapped expression.
++        #
++        # When an alias is used in GROUP BY (e.g. Subquery.get_group_by_cols()),
++        # make sure the Ref points to this wrapper instance rather than the
++        # wrapped expression. This allows the compiler to recognize that the
++        # GROUP BY clause is satisfied by the SELECT clause expression and
++        # avoids adding additional GROUP BY columns.
++        if alias:
++            group_by_cols = [
++                Ref(alias, self) if isinstance(col, Ref) and col.refs == alias else col
++                for col in group_by_cols
++            ]
++        return group_by_cols
++
+     def __repr__(self):
+         return "{}({})".format(self.__class__.__name__, self.expression)
+ 

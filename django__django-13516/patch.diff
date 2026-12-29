@@ -1,0 +1,22 @@
+diff --git a/django/core/management/base.py b/django/core/management/base.py
+index e6cbf8c64f..7986961498 100644
+--- a/django/core/management/base.py
++++ b/django/core/management/base.py
+@@ -150,6 +150,17 @@ class OutputWrapper(TextIOBase):
+         style_func = style_func or self.style_func
+         self._out.write(style_func(msg))
+ 
++    def flush(self):
++        """Flush the underlying stream.
++
++        OutputWrapper subclasses TextIOBase which provides a default no-op
++        flush() implementation. Since flush() is used by management commands
++        (e.g. migrate's progress output), forward it to the wrapped stream so
++        buffering behaves as expected.
++        """
++        if hasattr(self._out, 'flush'):
++            return self._out.flush()
++
+ 
+ class BaseCommand:
+     """

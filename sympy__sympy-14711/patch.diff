@@ -1,0 +1,131 @@
+diff --git a/sympy/assumptions/sathandlers.py b/sympy/assumptions/sathandlers.py
+index 61d62d04c..80346afc1 100644
+--- a/sympy/assumptions/sathandlers.py
++++ b/sympy/assumptions/sathandlers.py
+@@ -1,6 +1,10 @@
+ from __future__ import print_function, division
+ 
+-from collections import MutableMapping, defaultdict
++try:
++    from collections.abc import MutableMapping
++except ImportError:  # pragma: no cover
++    from collections import MutableMapping
++from collections import defaultdict
+ 
+ from sympy.core import (Add, Mul, Pow, Integer, Number, NumberSymbol,)
+ from sympy.core.numbers import ImaginaryUnit
+diff --git a/sympy/core/basic.py b/sympy/core/basic.py
+index bdfebf24c..62af9e6c4 100644
+--- a/sympy/core/basic.py
++++ b/sympy/core/basic.py
+@@ -1,6 +1,10 @@
+ """Base class for all the objects in SymPy"""
+ from __future__ import print_function, division
+-from collections import Mapping, defaultdict
++try:
++    from collections.abc import Mapping
++except ImportError:  # pragma: no cover
++    from collections import Mapping
++from collections import defaultdict
+ from itertools import chain
+ 
+ from .assumptions import BasicMeta, ManagedProperties
+diff --git a/sympy/core/compatibility.py b/sympy/core/compatibility.py
+index fdbf4fa8a..064153e1a 100644
+--- a/sympy/core/compatibility.py
++++ b/sympy/core/compatibility.py
+@@ -6,7 +6,23 @@
+ from __future__ import print_function, division
+ 
+ import operator
++import collections
+ from collections import defaultdict
++
++# In Python 3.10+, the ABCs like collections.Iterable were moved to
++# collections.abc and removed from collections. Some parts of this
++# (older) SymPy code still reference collections.Iterable etc.
++try:
++    import collections.abc as _collections_abc
++except ImportError:  # pragma: no cover
++    _collections_abc = None
++else:
++    for _abc in ("Callable", "Iterable", "Mapping", "MutableMapping", "MutableSet"):
++        if not hasattr(collections, _abc) and hasattr(_collections_abc, _abc):
++            setattr(collections, _abc, getattr(_collections_abc, _abc))
++    del _abc
++    del _collections_abc
++
+ from sympy.external import import_module
+ 
+ """
+diff --git a/sympy/core/containers.py b/sympy/core/containers.py
+index 15abd93e3..33944667d 100644
+--- a/sympy/core/containers.py
++++ b/sympy/core/containers.py
+@@ -15,6 +15,11 @@
+ 
+ import collections
+ 
++try:
++    from collections.abc import MutableSet
++except ImportError:  # pragma: no cover
++    from collections import MutableSet
++
+ 
+ class Tuple(Basic):
+     """
+@@ -268,7 +273,7 @@ def _sorted_args(self):
+         return tuple(sorted(self.args, key=default_sort_key))
+ 
+ 
+-class OrderedSet(collections.MutableSet):
++class OrderedSet(MutableSet):
+     def __init__(self, iterable=None):
+         if iterable:
+             self.map = collections.OrderedDict((item, None) for item in iterable)
+diff --git a/sympy/core/expr.py b/sympy/core/expr.py
+index 2894db361..7aaac2508 100644
+--- a/sympy/core/expr.py
++++ b/sympy/core/expr.py
+@@ -9,7 +9,11 @@
+ from .compatibility import reduce, as_int, default_sort_key, range
+ from mpmath.libmp import mpf_log, prec_to_dps
+ 
+-from collections import defaultdict, Iterable
++try:
++    from collections.abc import Iterable
++except ImportError:  # pragma: no cover
++    from collections import Iterable
++from collections import defaultdict
+ 
+ class Expr(Basic, EvalfMixin):
+     """
+diff --git a/sympy/physics/vector/vector.py b/sympy/physics/vector/vector.py
+index a048ee57f..884911921 100644
+--- a/sympy/physics/vector/vector.py
++++ b/sympy/physics/vector/vector.py
+@@ -57,6 +57,8 @@ def __hash__(self):
+ 
+     def __add__(self, other):
+         """The add operator for Vector. """
++        if other == 0:
++            return self
+         other = _check_vector(other)
+         return Vector(self.args + other.args)
+ 
+diff --git a/sympy/plotting/plot.py b/sympy/plotting/plot.py
+index 18c6f7afe..15862166a 100644
+--- a/sympy/plotting/plot.py
++++ b/sympy/plotting/plot.py
+@@ -25,7 +25,10 @@
+ from __future__ import print_function, division
+ 
+ import inspect
+-from collections import Callable
++try:
++    from collections.abc import Callable
++except ImportError:  # pragma: no cover
++    from collections import Callable
+ import warnings
+ import sys
+ 

@@ -1,0 +1,89 @@
+diff --git a/django/forms/models.py b/django/forms/models.py
+index 7effb202e3..6cc5737421 100644
+--- a/django/forms/models.py
++++ b/django/forms/models.py
+@@ -569,6 +569,13 @@ class BaseModelFormSet(BaseFormSet):
+     """
+     model = None
+ 
++    # Whether new model instances may be created by this formset.
++    can_create = True
++
++    default_error_messages = {
++        'cannot_create': _('Please submit existing objects only.'),
++    }
++
+     # Set of fields that must be unique among forms of this set.
+     unique_fields = set()
+ 
+@@ -681,8 +688,27 @@ class BaseModelFormSet(BaseFormSet):
+     save.alters_data = True
+ 
+     def clean(self):
++        self.validate_can_create()
+         self.validate_unique()
+ 
++    def validate_can_create(self):
++        """Disallow creating new objects when ``can_create`` is False."""
++        if self.can_create:
++            return
++
++        # New objects are created from changed extra forms.
++        for form in self.extra_forms:
++            if not form.has_changed():
++                continue
++            # If an extra form is marked for deletion, it won't create an
++            # object even if it has changed (e.g., only the DELETE field).
++            if self.can_delete and self._should_delete_form(form):
++                continue
++            raise ValidationError(
++                self.error_messages['cannot_create'],
++                code='cannot_create',
++            )
++
+     def validate_unique(self):
+         # Collect unique_checks and date_checks to run from all the forms.
+         all_unique_checks = set()
+@@ -813,6 +839,8 @@ class BaseModelFormSet(BaseFormSet):
+ 
+     def save_new_objects(self, commit=True):
+         self.new_objects = []
++        if not self.can_create:
++            return self.new_objects
+         for form in self.extra_forms:
+             if not form.has_changed():
+                 continue
+@@ -875,7 +903,7 @@ def modelformset_factory(model, form=ModelForm, formfield_callback=None,
+                          widgets=None, validate_max=False, localized_fields=None,
+                          labels=None, help_texts=None, error_messages=None,
+                          min_num=None, validate_min=False, field_classes=None,
+-                         absolute_max=None, can_delete_extra=True, renderer=None):
++                         absolute_max=None, can_delete_extra=True, renderer=None, can_create=True):
+     """Return a FormSet class for the given Django model class."""
+     meta = getattr(form, 'Meta', None)
+     if (getattr(meta, 'fields', fields) is None and
+@@ -896,6 +924,7 @@ def modelformset_factory(model, form=ModelForm, formfield_callback=None,
+                               absolute_max=absolute_max, can_delete_extra=can_delete_extra,
+                               renderer=renderer)
+     FormSet.model = model
++    FormSet.can_create = can_create
+     return FormSet
+ 
+ 
+@@ -1076,7 +1105,7 @@ def inlineformset_factory(parent_model, model, form=ModelForm,
+                           widgets=None, validate_max=False, localized_fields=None,
+                           labels=None, help_texts=None, error_messages=None,
+                           min_num=None, validate_min=False, field_classes=None,
+-                          absolute_max=None, can_delete_extra=True, renderer=None):
++                          absolute_max=None, can_delete_extra=True, renderer=None, can_create=True):
+     """
+     Return an ``InlineFormSet`` for the given kwargs.
+ 
+@@ -1109,6 +1138,7 @@ def inlineformset_factory(parent_model, model, form=ModelForm,
+         'absolute_max': absolute_max,
+         'can_delete_extra': can_delete_extra,
+         'renderer': renderer,
++        'can_create': can_create,
+     }
+     FormSet = modelformset_factory(model, **kwargs)
+     FormSet.fk = fk

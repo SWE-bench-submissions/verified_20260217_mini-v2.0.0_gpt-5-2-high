@@ -1,0 +1,83 @@
+diff --git a/xarray/core/computation.py b/xarray/core/computation.py
+index 9fe93c88..a2098557 100644
+--- a/xarray/core/computation.py
++++ b/xarray/core/computation.py
+@@ -1727,7 +1727,7 @@ def dot(*arrays, dims=None, **kwargs):
+     return result.transpose(*all_dims, missing_dims="ignore")
+ 
+ 
+-def where(cond, x, y):
++def where(cond, x, y, keep_attrs=None):
+     """Return elements from `x` or `y` depending on `cond`.
+ 
+     Performs xarray-like broadcasting across input arguments.
+@@ -1743,6 +1743,13 @@ def where(cond, x, y):
+         values to choose from where `cond` is True
+     y : scalar, array, Variable, DataArray or Dataset
+         values to choose from where `cond` is False
++    keep_attrs : bool, optional
++        If True, copy attributes (``attrs``) from whichever of ``x`` or ``y`` is
++        the first xarray object passed. If neither is an xarray object,
++        attributes are copied from ``cond``.
++
++        If None, the global default is used, with a default of True for this
++        function.
+ 
+     Returns
+     -------
+@@ -1808,18 +1815,51 @@ def where(cond, x, y):
+     Dataset.where, DataArray.where :
+         equivalent methods
+     """
++    if keep_attrs is None:
++        # Unlike most arithmetic operations, we default to preserving
++        # attributes because `where` is commonly used as a selection/filtering
++        # operation.
++        keep_attrs = _get_keep_attrs(default=True)
++
+     # alignment for three arguments is complicated, so don't support it yet
++    if keep_attrs:
++        # apply_ufunc keeps attributes from the *first* xarray argument.
++        # In `where`, the condition is often derived (and typically doesn't
++        # carry the attributes that users expect), so prefer taking attributes
++        # from `x`/`y` when possible.
++        from .dataarray import DataArray
++        from .variable import Variable
++
++        if is_dict_like(x) or isinstance(x, (DataArray, Variable)):
++
++            def _where(x_, cond_, y_):
++                return duck_array_ops.where(cond_, x_, y_)
++
++            args = (x, cond, y)
++        elif is_dict_like(y) or isinstance(y, (DataArray, Variable)):
++
++            def _where(y_, cond_, x_):
++                return duck_array_ops.where(cond_, x_, y_)
++
++            args = (y, cond, x)
++        else:
++            _where = duck_array_ops.where
++            args = (cond, x, y)
++    else:
++        _where = duck_array_ops.where
++        args = (cond, x, y)
++
+     return apply_ufunc(
+-        duck_array_ops.where,
+-        cond,
+-        x,
+-        y,
++        _where,
++        *args,
+         join="exact",
+         dataset_join="exact",
+         dask="allowed",
++        keep_attrs=keep_attrs,
+     )
+ 
+ 
++
+ def polyval(coord, coeffs, degree_dim="degree"):
+     """Evaluate a polynomial at specific values
+ 

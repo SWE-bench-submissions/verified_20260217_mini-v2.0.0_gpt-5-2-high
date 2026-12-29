@@ -1,0 +1,37 @@
+diff --git a/django/urls/base.py b/django/urls/base.py
+index 0e1c3d909c..c706b4046c 100644
+--- a/django/urls/base.py
++++ b/django/urls/base.py
+@@ -171,10 +171,26 @@ def translate_url(url, lang_code):
+     else:
+         to_be_reversed = "%s:%s" % (match.namespace, match.url_name) if match.namespace else match.url_name
+         with override(lang_code):
+-            try:
+-                url = reverse(to_be_reversed, args=match.args, kwargs=match.kwargs)
+-            except NoReverseMatch:
+-                pass
+-            else:
+-                url = urlunsplit((parsed.scheme, parsed.netloc, url, parsed.query, parsed.fragment))
++            for cleaned in (False, True):
++                try:
++                    if match.args:
++                        args = match.args
++                        if cleaned:
++                            args = tuple(a for a in args if a is not None)
++                        url = reverse(to_be_reversed, args=args)
++                    else:
++                        kwargs = match.kwargs
++                        if cleaned:
++                            # `resolve()` returns unmatched optional regex
++                            # groups as kwargs with a value of None. Passing
++                            # those through to reverse() prevents it from
++                            # selecting the pattern variant where the group is
++                            # omitted.
++                            kwargs = {k: v for k, v in kwargs.items() if v is not None}
++                        url = reverse(to_be_reversed, kwargs=kwargs)
++                except (NoReverseMatch, ValueError):
++                    continue
++                else:
++                    url = urlunsplit((parsed.scheme, parsed.netloc, url, parsed.query, parsed.fragment))
++                    break
+     return url

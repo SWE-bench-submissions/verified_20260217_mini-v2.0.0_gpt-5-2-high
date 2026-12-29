@@ -1,0 +1,20 @@
+diff --git a/django/db/models/functions/datetime.py b/django/db/models/functions/datetime.py
+index 90e6f41be0..beeb4ca741 100644
+--- a/django/db/models/functions/datetime.py
++++ b/django/db/models/functions/datetime.py
+@@ -163,12 +163,9 @@ ExtractYear.register_lookup(YearGt)
+ ExtractYear.register_lookup(YearGte)
+ ExtractYear.register_lookup(YearLt)
+ ExtractYear.register_lookup(YearLte)
+-
+-ExtractIsoYear.register_lookup(YearExact)
+-ExtractIsoYear.register_lookup(YearGt)
+-ExtractIsoYear.register_lookup(YearGte)
+-ExtractIsoYear.register_lookup(YearLt)
+-ExtractIsoYear.register_lookup(YearLte)
++# ISO week-numbering years don't match calendar year boundaries. Don't use the
++# YearLookup BETWEEN optimization for __iso_year; it would return incorrect
++# results.
+ 
+ 
+ class Now(Func):

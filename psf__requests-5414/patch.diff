@@ -1,0 +1,46 @@
+diff --git a/requests/models.py b/requests/models.py
+index e7d292d5..48863718 100644
+--- a/requests/models.py
++++ b/requests/models.py
+@@ -36,7 +36,8 @@ from ._internal_utils import to_native_string, unicode_is_ascii
+ from .utils import (
+     guess_filename, get_auth_from_url, requote_uri,
+     stream_decode_response_unicode, to_key_val_list, parse_header_links,
+-    iter_slices, guess_json_utf, super_len, check_header_validity)
++    iter_slices, guess_json_utf, super_len, check_header_validity,
++    is_ipv4_address)
+ from .compat import (
+     Callable, Mapping,
+     cookielib, urlunparse, urlsplit, urlencode, str, bytes,
+@@ -394,17 +395,24 @@ class PreparedRequest(RequestEncodingMixin, RequestHooksMixin):
+         if not host:
+             raise InvalidURL("Invalid URL %r: No host supplied" % url)
+ 
+-        # In general, we want to try IDNA encoding the hostname if the string contains
+-        # non-ASCII characters. This allows users to automatically get the correct IDNA
+-        # behaviour. For strings containing only ASCII characters, we need to also verify
+-        # it doesn't start with a wildcard (*), before allowing the unencoded hostname.
+-        if not unicode_is_ascii(host):
++        # Validate and normalize the hostname.
++        #
++        # Historically, Requests only performed IDNA handling for non-ASCII hosts.
++        # However, there are malformed *ASCII* hostnames (e.g. leading dot labels like
++        # ".example.com") that can still trigger IDNA-related exceptions deeper in the
++        # stack (urllib3 / stdlib). To provide a consistent Requests exception, run the
++        # same validation step for ASCII hostnames too.
++        #
++        # Do not attempt IDNA on IP-literals (especially IPv6), which are not valid IDNA
++        # inputs and would be rejected incorrectly.
++        if host.startswith(u'*'):
++            raise InvalidURL('URL has an invalid label.')
++
++        if (u':' not in host) and not is_ipv4_address(host):
+             try:
+                 host = self._get_idna_encoded_host(host)
+             except UnicodeError:
+                 raise InvalidURL('URL has an invalid label.')
+-        elif host.startswith(u'*'):
+-            raise InvalidURL('URL has an invalid label.')
+ 
+         # Carefully reconstruct the network location
+         netloc = auth or ''

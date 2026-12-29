@@ -1,0 +1,91 @@
+diff --git a/astropy/utils/introspection.py b/astropy/utils/introspection.py
+index 3e784f9fc..671e1d9b2 100644
+--- a/astropy/utils/introspection.py
++++ b/astropy/utils/introspection.py
+@@ -6,7 +6,17 @@
+ import inspect
+ import types
+ import importlib
+-from distutils.version import LooseVersion
++try:
++    from distutils.version import LooseVersion
++except ImportError:  # pragma: no cover
++    LooseVersion = None
++
++try:
++    # ``packaging`` provides robust PEP 440 compliant version parsing and
++    # comparison, including legacy versions like ``'1.14dev'``.
++    from packaging.version import parse as _parse_version
++except ImportError:  # pragma: no cover
++    _parse_version = None
+ 
+ 
+ __all__ = ['resolve_name', 'minversion', 'find_current_module',
+@@ -16,6 +26,55 @@ __all__ = ['resolve_name', 'minversion', 'find_current_module',
+ __doctest_skip__ = ['find_current_module']
+ 
+ 
++def _version_compare(have_version, version, inclusive=True):
++    """Compare two versions.
++
++    This primarily exists because `distutils.version.LooseVersion` can raise a
++    `TypeError` on Python 3 when comparing versions that mix numeric and
++    non-numeric parts (e.g., ``'1.14.3'`` and ``'1.14dev'``; see Python issue
++    30272).
++
++    The comparison is done using ``packaging`` when available, and otherwise
++    falls back to ``pkg_resources`` (if available) and then ``LooseVersion``.
++    """
++
++    have_version = str(have_version)
++    version = str(version)
++
++    # Prefer ``packaging``, which gives correct ordering for development and
++    # pre-release versions.
++    if _parse_version is not None:
++        have = _parse_version(have_version)
++        want = _parse_version(version)
++        return have >= want if inclusive else have > want
++
++    # Next try ``pkg_resources`` (it historically handled many legacy version
++    # formats, and avoids the LooseVersion TypeError).
++    try:  # pragma: no cover
++        from pkg_resources import parse_version as _pkg_parse_version
++    except Exception:  # pragma: no cover
++        _pkg_parse_version = None
++
++    if _pkg_parse_version is not None:  # pragma: no cover
++        have = _pkg_parse_version(have_version)
++        want = _pkg_parse_version(version)
++        return have >= want if inclusive else have > want
++
++    # Fall back on LooseVersion where possible.
++    if LooseVersion is not None:
++        try:
++            have = LooseVersion(have_version)
++            want = LooseVersion(version)
++            return have >= want if inclusive else have > want
++        except TypeError:
++            # Last resort: do a basic string comparison.
++            return have_version >= version if inclusive else have_version > version
++
++    # Last resort if neither packaging, pkg_resources nor LooseVersion are
++    # available.
++    return have_version >= version if inclusive else have_version > version
++
++
+ def resolve_name(name, *additional_parts):
+     """Resolve a name like ``module.object`` to an object and return it.
+ 
+@@ -139,10 +198,7 @@ def minversion(module, version, inclusive=True, version_path='__version__'):
+     else:
+         have_version = resolve_name(module.__name__, version_path)
+ 
+-    if inclusive:
+-        return LooseVersion(have_version) >= LooseVersion(version)
+-    else:
+-        return LooseVersion(have_version) > LooseVersion(version)
++    return _version_compare(have_version, version, inclusive=inclusive)
+ 
+ 
+ def find_current_module(depth=1, finddiff=False):

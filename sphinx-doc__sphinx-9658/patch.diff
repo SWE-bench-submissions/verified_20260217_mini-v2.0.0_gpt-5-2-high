@@ -1,0 +1,23 @@
+diff --git a/sphinx/ext/autodoc/mock.py b/sphinx/ext/autodoc/mock.py
+index b562f47fd..e20bb7e0e 100644
+--- a/sphinx/ext/autodoc/mock.py
++++ b/sphinx/ext/autodoc/mock.py
+@@ -40,7 +40,17 @@ class _MockObject:
+         return super().__new__(cls)
+ 
+     def __init__(self, *args: Any, **kwargs: Any) -> None:
+-        self.__qualname__ = ''
++        # ``typing`` and parts of autodoc sometimes inspect base classes using
++        # ``__orig_bases__`` which can contain *instances* returned from mocked
++        # imports (see :confval:`autodoc_mock_imports`).
++        #
++        # If the instance has an empty ``__qualname__``, Sphinx's ``restify()``
++        # renders it as ``<module>.`` (missing the class name), resulting in
++        # broken output like ``Bases: torch.nn.``.
++        #
++        # Give the instance a sensible qualname so it can be rendered as
++        # ``<module>.<qualname>``.
++        self.__qualname__ = self.__class__.__qualname__
+ 
+     def __len__(self) -> int:
+         return 0

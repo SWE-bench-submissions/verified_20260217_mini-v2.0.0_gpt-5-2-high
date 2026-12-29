@@ -1,0 +1,289 @@
+diff --git a/sympy/assumptions/sathandlers.py b/sympy/assumptions/sathandlers.py
+index 61d62d04c..deec4c573 100644
+--- a/sympy/assumptions/sathandlers.py
++++ b/sympy/assumptions/sathandlers.py
+@@ -1,6 +1,7 @@
+ from __future__ import print_function, division
+ 
+-from collections import MutableMapping, defaultdict
++from collections import defaultdict
++from collections.abc import MutableMapping
+ 
+ from sympy.core import (Add, Mul, Pow, Integer, Number, NumberSymbol,)
+ from sympy.core.numbers import ImaginaryUnit
+diff --git a/sympy/core/basic.py b/sympy/core/basic.py
+index bdfebf24c..4172ab2cb 100644
+--- a/sympy/core/basic.py
++++ b/sympy/core/basic.py
+@@ -1,6 +1,9 @@
+ """Base class for all the objects in SymPy"""
+ from __future__ import print_function, division
+-from collections import Mapping, defaultdict
++# Mapping was moved to collections.abc in Python 3.3 and removed from
++# collections in Python 3.11.
++from collections import defaultdict
++from collections.abc import Mapping
+ from itertools import chain
+ 
+ from .assumptions import BasicMeta, ManagedProperties
+diff --git a/sympy/core/compatibility.py b/sympy/core/compatibility.py
+index 1f1ec06d7..3b31afbf0 100644
+--- a/sympy/core/compatibility.py
++++ b/sympy/core/compatibility.py
+@@ -7,6 +7,20 @@
+ 
+ import operator
+ from collections import defaultdict
++
++# ``collections`` ABCs were moved to ``collections.abc`` in Python 3.3 and
++# removed from ``collections`` in Python 3.11.  Some parts of SymPy (and its
++# test suite) still refer to the old locations.
++import collections
++import collections.abc
++
++for _abc in (
++    'Mapping', 'MutableMapping', 'MutableSet',
++    'Callable', 'Iterable', 'Hashable',
++):
++    if not hasattr(collections, _abc):
++        setattr(collections, _abc, getattr(collections.abc, _abc))
++
+ from sympy.external import import_module
+ 
+ """
+diff --git a/sympy/core/containers.py b/sympy/core/containers.py
+index 15abd93e3..a9b8948eb 100644
+--- a/sympy/core/containers.py
++++ b/sympy/core/containers.py
+@@ -14,6 +14,7 @@
+ from sympy.utilities.iterables import iterable
+ 
+ import collections
++from collections.abc import MutableSet
+ 
+ 
+ class Tuple(Basic):
+@@ -268,7 +269,7 @@ def _sorted_args(self):
+         return tuple(sorted(self.args, key=default_sort_key))
+ 
+ 
+-class OrderedSet(collections.MutableSet):
++class OrderedSet(MutableSet):
+     def __init__(self, iterable=None):
+         if iterable:
+             self.map = collections.OrderedDict((item, None) for item in iterable)
+diff --git a/sympy/core/expr.py b/sympy/core/expr.py
+index 421e6cd8e..1867b7199 100644
+--- a/sympy/core/expr.py
++++ b/sympy/core/expr.py
+@@ -9,7 +9,8 @@
+ from .compatibility import reduce, as_int, default_sort_key, range
+ from mpmath.libmp import mpf_log, prec_to_dps
+ 
+-from collections import defaultdict, Iterable
++from collections import defaultdict
++from collections.abc import Iterable
+ 
+ class Expr(Basic, EvalfMixin):
+     """
+diff --git a/sympy/plotting/plot.py b/sympy/plotting/plot.py
+index 18c6f7afe..d740983ee 100644
+--- a/sympy/plotting/plot.py
++++ b/sympy/plotting/plot.py
+@@ -25,7 +25,7 @@
+ from __future__ import print_function, division
+ 
+ import inspect
+-from collections import Callable
++from collections.abc import Callable
+ import warnings
+ import sys
+ 
+diff --git a/sympy/printing/latex.py b/sympy/printing/latex.py
+index 8253b2f68..029c54059 100644
+--- a/sympy/printing/latex.py
++++ b/sympy/printing/latex.py
+@@ -1477,8 +1477,29 @@ def _print_Adjoint(self, expr):
+             return r"%s^\dagger" % self._print(mat)
+ 
+     def _print_MatAdd(self, expr):
++        # Like scalar Add: print matrix subtraction using '-' rather than
++        # '+ (-1)*...'.
+         terms = list(expr.args)
+-        tex = " + ".join(map(self._print, terms))
++        tex = ""
++
++        for i, term in enumerate(terms):
++            if i == 0:
++                pass
++            else:
++                coeff, mat = term.as_coeff_mmul()
++                coeff = S(coeff)
++                if coeff.could_extract_minus_sign():
++                    tex += " - "
++                    coeff = -coeff
++                    term = mat if coeff == 1 else coeff*mat
++                else:
++                    tex += " + "
++
++            term_tex = self._print(term)
++            if self._needs_add_brackets(term):
++                term_tex = r"\left(%s\right)" % term_tex
++            tex += term_tex
++
+         return tex
+ 
+     def _print_MatMul(self, expr):
+@@ -1488,7 +1509,25 @@ def parens(x):
+             if isinstance(x, (Add, MatAdd, HadamardProduct)):
+                 return r"\left(%s\right)" % self._print(x)
+             return self._print(x)
+-        return ' '.join(map(parens, expr.args))
++
++        coeff, mat = expr.as_coeff_mmul()
++        coeff = S(coeff)
++
++        sign = ''
++        if coeff.could_extract_minus_sign():
++            sign = '- '
++            coeff = -coeff
++
++        factors = []
++        if coeff != 1:
++            factors.append(coeff)
++
++        if getattr(mat, 'is_MatMul', False):
++            factors.extend(mat.args)
++        else:
++            factors.append(mat)
++
++        return sign + ' '.join(map(parens, factors))
+ 
+     def _print_Mod(self, expr, exp=None):
+         if exp is not None:
+diff --git a/sympy/printing/pretty/pretty.py b/sympy/printing/pretty/pretty.py
+index db24f4c61..af7d62d96 100644
+--- a/sympy/printing/pretty/pretty.py
++++ b/sympy/printing/pretty/pretty.py
+@@ -819,7 +819,42 @@ def _print_BlockMatrix(self, B):
+         return self._print(B.blocks)
+ 
+     def _print_MatAdd(self, expr):
+-        return self._print_seq(expr.args, None, None, ' + ')
++        terms = list(expr.args)
++        pforms = []
++
++        def pretty_negative(pform, index):
++            """Prepend a minus sign to a pretty form."""
++            # TODO: Move this code to prettyForm
++            if index == 0:
++                if pform.height() > 1:
++                    pform_neg = '- '
++                else:
++                    pform_neg = '-'
++            else:
++                pform_neg = ' - '
++
++            if (pform.binding > prettyForm.NEG
++                or pform.binding == prettyForm.ADD):
++                p = stringPict(*pform.parens())
++            else:
++                p = pform
++            p = stringPict.next(pform_neg, p)
++            # Lower the binding to NEG, even if it was higher. Otherwise, it
++            # will print as a + ( - (b)), instead of a - (b).
++            return prettyForm(binding=prettyForm.NEG, *p)
++
++        for i, term in enumerate(terms):
++            coeff, mat = term.as_coeff_mmul()
++            coeff = S(coeff)
++            if coeff.could_extract_minus_sign():
++                coeff = -coeff
++                unsigned = mat if coeff == 1 else coeff*mat
++                pform = self._print(unsigned)
++                pforms.append(pretty_negative(pform, i))
++            else:
++                pforms.append(self._print(term))
++
++        return prettyForm.__add__(*pforms)
+ 
+     def _print_MatMul(self, expr):
+         args = list(expr.args)
+diff --git a/sympy/printing/str.py b/sympy/printing/str.py
+index 0baefe0f7..d65777451 100644
+--- a/sympy/printing/str.py
++++ b/sympy/printing/str.py
+@@ -304,16 +304,69 @@ def _print_Mul(self, expr):
+             return sign + '*'.join(a_str) + "/(%s)" % '*'.join(b_str)
+ 
+     def _print_MatMul(self, expr):
+-        return '*'.join([self.parenthesize(arg, precedence(expr))
+-            for arg in expr.args])
++        """Printing for matrix products.
++
++        Matrix products are represented with ``MatMul``. Like scalar ``Mul``
++        these may contain an overall commutative scalar coefficient, e.g.
++        ``(-1)*A`` or ``(-2)*A*B``. Print such coefficients using a leading
++        minus sign rather than ``(-1)*``.
++        """
++        prec = precedence(expr)
++        coeff, mat = expr.as_coeff_mmul()
++        coeff = S(coeff)
++
++        sign = ''
++        if coeff.could_extract_minus_sign():
++            sign = '-'
++            coeff = -coeff
++
++        factors = []
++        if coeff != 1:
++            factors.append(coeff)
++
++        if getattr(mat, 'is_MatMul', False):
++            factors.extend(mat.args)
++        else:
++            factors.append(mat)
++
++        return sign + '*'.join([self.parenthesize(arg, prec) for arg in factors])
+ 
+     def _print_HadamardProduct(self, expr):
+         return '.*'.join([self.parenthesize(arg, precedence(expr))
+             for arg in expr.args])
+ 
+     def _print_MatAdd(self, expr):
+-        return ' + '.join([self.parenthesize(arg, precedence(expr))
+-            for arg in expr.args])
++        """Printing for matrix sums.
++
++        Internally, matrix subtraction is represented using ``MatAdd`` with a
++        ``(-1)`` scalar coefficient (e.g. ``A - B`` is ``A + (-1)*B``). For
++        readability print such terms using ``-`` rather than ``+ (-1)*``.
++        """
++        terms = list(expr.args)
++        PREC = precedence(expr)
++
++        pieces = []
++        for term in terms:
++            coeff, mat = term.as_coeff_mmul()
++            coeff = S(coeff)
++
++            if coeff.could_extract_minus_sign():
++                sign = '-'
++                coeff = -coeff
++            else:
++                sign = '+'
++
++            unsigned = mat if coeff == 1 else coeff*mat
++
++            t = self._print(unsigned)
++            if precedence(unsigned) < PREC:
++                t = "(%s)" % t
++            pieces.extend([sign, t])
++
++        sign = pieces.pop(0)
++        if sign == '+':
++            sign = ''
++        return sign + ' '.join(pieces)
+ 
+     def _print_NaN(self, expr):
+         return 'nan'

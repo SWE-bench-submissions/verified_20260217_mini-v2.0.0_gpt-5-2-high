@@ -1,0 +1,51 @@
+diff --git a/django/db/migrations/writer.py b/django/db/migrations/writer.py
+index a59f0c8dcb..1650542b0c 100644
+--- a/django/db/migrations/writer.py
++++ b/django/db/migrations/writer.py
+@@ -1,5 +1,6 @@
+ import os
+ import re
++import sys
+ from importlib import import_module
+ 
+ from django import get_version
+@@ -173,9 +174,36 @@ class MigrationWriter:
+         else:
+             imports.add("from django.db import migrations")
+ 
+-        # Sort imports by the package / module to be imported (the part after
+-        # "from" in "from ... import ..." or after "import" in "import ...").
+-        sorted_imports = sorted(imports, key=lambda i: i.split()[1])
++        # Sort imports to match Django's coding style and isort's default
++        # behavior:
++        # - Standard library imports first.
++        # - Within each section, ``import ...`` before ``from ... import ...``.
++        # - Then alphabetically by module path.
++        stdlib_module_names = getattr(sys, "stdlib_module_names", ())
++
++        def import_sort_key(line):
++            parts = line.split()
++            if not parts:
++                return (2, 2, "")
++            if parts[0] == "import":
++                module = parts[1]
++                import_type = 0
++            elif parts[0] == "from":
++                module = parts[1]
++                import_type = 1
++            else:
++                return (2, 2, line)
++
++            top_level_module = module.split(".", 1)[0]
++            if top_level_module == "__future__":
++                section = -1
++            elif top_level_module in stdlib_module_names:
++                section = 0
++            else:
++                section = 1
++            return (section, import_type, module)
++
++        sorted_imports = sorted(imports, key=import_sort_key)
+         items["imports"] = "\n".join(sorted_imports) + "\n" if imports else ""
+         if migration_imports:
+             items["imports"] += (

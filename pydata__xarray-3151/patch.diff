@@ -1,0 +1,71 @@
+diff --git a/xarray/coding/times.py b/xarray/coding/times.py
+index ea18b402..6b20f9cd 100644
+--- a/xarray/coding/times.py
++++ b/xarray/coding/times.py
+@@ -177,7 +177,7 @@ def decode_cf_datetime(num_dates, units, calendar=None, use_cftime=None):
+                                                  calendar)
+         except (OutOfBoundsDatetime, OverflowError):
+             dates = _decode_datetime_with_cftime(
+-                flat_num_dates.astype(np.float), units, calendar)
++                flat_num_dates.astype(np.float64), units, calendar)
+ 
+             if (dates[np.nanargmin(num_dates)].year < 1678 or
+                dates[np.nanargmax(num_dates)].year >= 2262):
+@@ -192,7 +192,7 @@ def decode_cf_datetime(num_dates, units, calendar=None, use_cftime=None):
+                     dates = cftime_to_nptime(dates)
+     elif use_cftime:
+         dates = _decode_datetime_with_cftime(
+-            flat_num_dates.astype(np.float), units, calendar)
++            flat_num_dates.astype(np.float64), units, calendar)
+     else:
+         dates = _decode_datetime_with_pandas(flat_num_dates, units, calendar)
+ 
+diff --git a/xarray/core/combine.py b/xarray/core/combine.py
+index 37ae903b..b2ed6ac0 100644
+--- a/xarray/core/combine.py
++++ b/xarray/core/combine.py
+@@ -500,8 +500,13 @@ def combine_by_coords(datasets, compat='no_conflicts', data_vars='all',
+                                    data_vars=data_vars, coords=coords,
+                                    fill_value=fill_value)
+ 
+-        # Check the overall coordinates are monotonically increasing
+-        for dim in concatenated.dims:
++        # Check the overall coordinates are monotonically increasing.
++        # Only validate monotonicity for dimensions along which we inferred
++        # concatenation (i.e. coordinate dimensions that vary between
++        # datasets). Coordinate dimensions that are identical across all
++        # input datasets are bystanders and should not be required to be
++        # monotonic.
++        for dim in concat_dims:
+             if dim in concatenated:
+                 indexes = concatenated.indexes.get(dim)
+                 if not (indexes.is_monotonic_increasing
+diff --git a/xarray/core/concat.py b/xarray/core/concat.py
+index cd59d878..c2c58bf2 100644
+--- a/xarray/core/concat.py
++++ b/xarray/core/concat.py
+@@ -289,7 +289,10 @@ def _dataset_concat(datasets, dim, data_vars, coords, compat, positions,
+         # ensure each variable with the given name shares the same
+         # dimensions and the same shape for all of them except along the
+         # concat dimension
+-        common_dims = tuple(pd.unique([d for v in vars for d in v.dims]))
++        # pandas.unique() no longer accepts plain Python lists in newer
++        # pandas versions (e.g. pandas>=3.0). Wrap in an Index to ensure an
++        # array-like input and keep behavior consistent across versions.
++        common_dims = tuple(pd.Index([d for v in vars for d in v.dims]).unique())
+         if dim not in common_dims:
+             common_dims = (dim,) + common_dims
+         for var, dim_len in zip(vars, dim_lengths):
+diff --git a/xarray/core/formatting.py b/xarray/core/formatting.py
+index 9f39acde..ee451dc1 100644
+--- a/xarray/core/formatting.py
++++ b/xarray/core/formatting.py
+@@ -144,7 +144,7 @@ def format_item(x, timedelta_format=None, quote_strings=True):
+         return format_timedelta(x, timedelta_format=timedelta_format)
+     elif isinstance(x, (str, bytes)):
+         return repr(x) if quote_strings else x
+-    elif isinstance(x, (float, np.float)):
++    elif isinstance(x, (float, np.floating)):
+         return '{0:.4}'.format(x)
+     else:
+         return str(x)

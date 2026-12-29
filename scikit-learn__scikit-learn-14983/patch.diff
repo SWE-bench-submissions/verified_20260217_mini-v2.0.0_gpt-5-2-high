@@ -1,0 +1,50 @@
+diff --git a/sklearn/model_selection/_split.py b/sklearn/model_selection/_split.py
+index c49a3ce6a..490488949 100644
+--- a/sklearn/model_selection/_split.py
++++ b/sklearn/model_selection/_split.py
+@@ -1103,6 +1103,16 @@ class _RepeatedSplits(metaclass=ABCMeta):
+         self.random_state = random_state
+         self.cvargs = cvargs
+ 
++        # Make cvargs available as attributes (e.g. n_splits) so that
++        # _build_repr can display them for user-facing objects such as
++        # RepeatedKFold and RepeatedStratifiedKFold.
++        for key, value in cvargs.items():
++            setattr(self, key, value)
++
++    def _get_cvargs(self):
++        return {key: getattr(self, key, value)
++                for key, value in self.cvargs.items()}
++
+     def split(self, X, y=None, groups=None):
+         """Generates indices to split data into training and test set.
+ 
+@@ -1129,10 +1139,11 @@ class _RepeatedSplits(metaclass=ABCMeta):
+         """
+         n_repeats = self.n_repeats
+         rng = check_random_state(self.random_state)
++        cvargs = self._get_cvargs()
+ 
+         for idx in range(n_repeats):
+             cv = self.cv(random_state=rng, shuffle=True,
+-                         **self.cvargs)
++                         **cvargs)
+             for train_index, test_index in cv.split(X, y, groups):
+                 yield train_index, test_index
+ 
+@@ -1159,10 +1170,14 @@ class _RepeatedSplits(metaclass=ABCMeta):
+             Returns the number of splitting iterations in the cross-validator.
+         """
+         rng = check_random_state(self.random_state)
++        cvargs = self._get_cvargs()
+         cv = self.cv(random_state=rng, shuffle=True,
+-                     **self.cvargs)
++                     **cvargs)
+         return cv.get_n_splits(X, y, groups) * self.n_repeats
+ 
++    def __repr__(self):
++        return _build_repr(self)
++
+ 
+ class RepeatedKFold(_RepeatedSplits):
+     """Repeated K-Fold cross validator.

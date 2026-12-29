@@ -1,0 +1,84 @@
+diff --git a/src/_pytest/config/__init__.py b/src/_pytest/config/__init__.py
+index 3a0eca546..9fdb2adde 100644
+--- a/src/_pytest/config/__init__.py
++++ b/src/_pytest/config/__init__.py
+@@ -406,20 +406,35 @@ class PytestPluginManager(PluginManager):
+         else:
+             directory = path
+ 
+-        directory = unique_path(directory)
++        # Compute a normalized key for caching purposes, but keep using the
++        # original (non-normalized) directory for filesystem operations.
++        #
++        # On Windows, ``unique_path`` applies ``normcase``, which can change the
++        # casing of path components. Passing such a path to ``pyimport`` may
++        # cause import errors in projects where the on-disk casing matters for
++        # determining package names.
++        directory_key = unique_path(directory)
++
++        # If we already computed the list for this directory (even if called
++        # through a different path casing), just return the existing list.
++        try:
++            return self._dirpath2confmods[directory_key]
++        except KeyError:
++            pass
++
+ 
+         # XXX these days we may rather want to use config.rootdir
+         # and allow users to opt into looking into the rootdir parent
+         # directories instead of requiring to specify confcutdir
+         clist = []
+         for parent in directory.parts():
+-            if self._confcutdir and self._confcutdir.relto(parent):
++            if self._confcutdir and self._confcutdir.relto(unique_path(parent)):
+                 continue
+             conftestpath = parent.join("conftest.py")
+             if conftestpath.isfile():
+                 mod = self._importconftest(conftestpath)
+                 clist.append(mod)
+-        self._dirpath2confmods[directory] = clist
++        self._dirpath2confmods[directory_key] = clist
+         return clist
+ 
+     def _rget_with_confmod(self, name, path):
+@@ -432,12 +447,18 @@ class PytestPluginManager(PluginManager):
+         raise KeyError(name)
+ 
+     def _importconftest(self, conftestpath):
+-        # Use realpath to avoid loading the same conftest twice
+-        # with build systems that create build directories containing
+-        # symlinks to actual files.
+-        conftestpath = unique_path(conftestpath)
++        # Use a normalized key to avoid loading the same conftest twice with
++        # build systems that create build directories containing symlinks to
++        # actual files.
++        #
++        # Use the (non-normalized) real path for importing though: normalizing
++        # with ``normcase`` might change the case of path components on
++        # case-preserving file systems (such as Windows), which can confuse
++        # Python's import mechanisms in some environments.
++        conftestpath_key = unique_path(conftestpath)
++        conftestpath = conftestpath.realpath()
+         try:
+-            return self._conftestpath2mod[conftestpath]
++            return self._conftestpath2mod[conftestpath_key]
+         except KeyError:
+             pkgpath = conftestpath.pypkgpath()
+             if pkgpath is None:
+@@ -454,11 +475,12 @@ class PytestPluginManager(PluginManager):
+                 raise ConftestImportFailure(conftestpath, sys.exc_info())
+ 
+             self._conftest_plugins.add(mod)
+-            self._conftestpath2mod[conftestpath] = mod
++            self._conftestpath2mod[conftestpath_key] = mod
+             dirpath = conftestpath.dirpath()
+-            if dirpath in self._dirpath2confmods:
+-                for path, mods in self._dirpath2confmods.items():
+-                    if path and path.relto(dirpath) or path == dirpath:
++            dirpath_key = unique_path(dirpath)
++            if dirpath_key in self._dirpath2confmods:
++                for path_key, mods in self._dirpath2confmods.items():
++                    if path_key and (path_key.relto(dirpath_key) or path_key == dirpath_key):
+                         assert mod not in mods
+                         mods.append(mod)
+             self.trace("loaded conftestmodule %r" % (mod))

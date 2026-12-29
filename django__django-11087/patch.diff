@@ -1,0 +1,90 @@
+diff --git a/django/db/models/deletion.py b/django/db/models/deletion.py
+index 3a462f1c4c..e9c14d42f9 100644
+--- a/django/db/models/deletion.py
++++ b/django/db/models/deletion.py
+@@ -77,6 +77,34 @@ class Collector:
+         # parent.
+         self.dependencies = {}  # {model: {models}}
+ 
++    def _should_fetch_all_fields(self, model):
++        """Return True if the full object must be fetched.
++
++        During deletion, Django may need to materialize model instances to:
++        - Populate the Collector with instances for cascading.
++        - Send pre_delete/post_delete signals.
++
++        Fetching all fields can be expensive and may also fail on databases
++        that contain invalid data for the configured connection encoding.
++        When there are no signal listeners, only a model's primary key is
++        required for the deletion itself.
++        """
++        return (
++            signals.pre_delete.has_listeners(model) or
++            signals.post_delete.has_listeners(model) or
++            signals.m2m_changed.has_listeners(model)
++        )
++
++    def _restricted_queryset(self, qs):
++        """Return a queryset suitable for deletion collection.
++
++        If there are no signal listeners for the model, fetching only the
++        primary key is sufficient.
++        """
++        if self._should_fetch_all_fields(qs.model):
++            return qs
++        return qs.only('pk')
++
+     def add(self, objs, source=None, nullable=False, reverse_dependency=False):
+         """
+         Add 'objs' to the collection of objects to be deleted.  If the call is
+@@ -185,6 +213,14 @@ class Collector:
+ 
+         If 'keep_parents' is True, data of parent model's will be not deleted.
+         """
++        if (hasattr(objs, 'model') and hasattr(objs, 'only') and
++                getattr(objs, '_result_cache', None) is None):
++            # Avoid fetching unnecessary columns when instances are only used
++            # for their primary keys. Don't clone querysets that have already
++            # been evaluated (e.g. via a truthiness check), as that would drop
++            # their result cache and cause an extra SELECT.
++            objs = self._restricted_queryset(objs)
++
+         if self.can_fast_delete(objs):
+             self.fast_deletes.append(objs)
+             return
+@@ -201,7 +237,22 @@ class Collector:
+             concrete_model = model._meta.concrete_model
+             for ptr in concrete_model._meta.parents.values():
+                 if ptr:
+-                    parent_objs = [getattr(obj, ptr.name) for obj in new_objs]
++                    parent_model = ptr.remote_field.model
++                    if self._should_fetch_all_fields(parent_model):
++                        # If signals might access non-PK fields, fetch the full
++                        # parent object (or use any already cached instance).
++                        parent_objs = [getattr(obj, ptr.name) for obj in new_objs]
++                    else:
++                        # Avoid fetching full parent objects from the database.
++                        # For multi-table inheritance, the parent primary key is stored
++                        # on the child model.
++                        parent_pk_attname = parent_model._meta.pk.attname
++                        parent_objs = [
++                            parent_model(**{
++                                parent_pk_attname: getattr(obj, ptr.attname),
++                            })
++                            for obj in new_objs
++                        ]
+                     self.collect(parent_objs, source=model,
+                                  source_attr=ptr.remote_field.related_name,
+                                  collect_related=False,
+@@ -232,9 +283,10 @@ class Collector:
+         """
+         Get a QuerySet of objects related to `objs` via the relation `related`.
+         """
+-        return related.related_model._base_manager.using(self.using).filter(
++        qs = related.related_model._base_manager.using(self.using).filter(
+             **{"%s__in" % related.field.name: objs}
+         )
++        return self._restricted_queryset(qs)
+ 
+     def instances_with_model(self):
+         for model, instances in self.data.items():

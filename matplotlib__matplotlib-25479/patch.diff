@@ -1,0 +1,26 @@
+diff --git a/lib/matplotlib/cm.py b/lib/matplotlib/cm.py
+index 38158db956..1f979f52b5 100644
+--- a/lib/matplotlib/cm.py
++++ b/lib/matplotlib/cm.py
+@@ -145,7 +145,20 @@ class ColormapRegistry(Mapping):
+             _api.warn_external(f"Overwriting the cmap {name!r} "
+                                "that was already in the registry.")
+ 
+-        self._cmaps[name] = cmap.copy()
++        # Store a snapshot copy.
++        #
++        # If the colormap is registered under an explicit *name* that differs
++        # from ``cmap.name`` (e.g. when importing a Colormap instance from
++        # elsewhere and registering it under a new public name), make sure the
++        # stored colormap's ``.name`` matches the registry key.
++        #
++        # Otherwise, looking up the colormap by its registered name returns an
++        # instance whose ``.name`` points to a different (potentially
++        # unregistered) name, which can break workflows that persist the
++        # colormap name (e.g. ``pyplot.set_cmap`` setting :rc:`image.cmap`).
++        cmap = cmap.copy()
++        cmap.name = name
++        self._cmaps[name] = cmap
+ 
+     def unregister(self, name):
+         """

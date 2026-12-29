@@ -1,0 +1,98 @@
+diff --git a/sympy/printing/pycode.py b/sympy/printing/pycode.py
+index b669a2c783..717be17df1 100644
+--- a/sympy/printing/pycode.py
++++ b/sympy/printing/pycode.py
+@@ -5,8 +5,10 @@
+ """
+ from collections import defaultdict
+ from itertools import chain
+-from sympy.core import S
+-from .precedence import precedence
++from sympy.core import S, Mul, Pow
++from sympy.core.mod import Mod
++from sympy.core.mul import _keep_coeff
++from .precedence import precedence, PRECEDENCE
+ from .codeprinter import CodePrinter
+ 
+ _kw_py2and3 = {
+@@ -95,6 +97,80 @@ class AbstractPythonCodePrinter(CodePrinter):
+         standard='python3',
+     )
+ 
++
++    def _precedence(self, item):
++        """Effective precedence for Python code generation.
++
++        Some SymPy objects are printed as infix operators (e.g. ``Mod`` -> ``%``)
++        but have a different default precedence as SymPy expressions (``Mod`` is
++        a Function). This method returns precedence values that match the
++        generated Python code, so that parenthesization is correct.
++        """
++        # Mod(a, b) is printed as ``a % b`` which has multiplicative precedence.
++        if (getattr(item, 'func', None) is Mod and
++                type(self)._print_Mod is AbstractPythonCodePrinter._print_Mod):
++            return PRECEDENCE['Mul']
++        return precedence(item)
++
++    def parenthesize(self, item, level, strict=False):
++        p = self._precedence(item)
++        if (p < level) or ((not strict) and p <= level):
++            return "(%s)" % self._print(item)
++        else:
++            return self._print(item)
++
++    def _print_Mul(self, expr):
++        # Override CodePrinter._print_Mul to use multiplicative precedence when
++        # parenthesizing factors. This is needed because some printers (notably
++        # ``Mod`` -> ``%``) rely on correct grouping at multiplicative level even
++        # when the overall Mul has a negative coefficient.
++
++        prec = PRECEDENCE['Mul']
++
++        c, e = expr.as_coeff_Mul()
++        if c < 0:
++            expr = _keep_coeff(-c, e)
++            sign = "-"
++        else:
++            sign = ""
++
++        a = []  # items in the numerator
++        b = []  # items that are in the denominator (if any)
++
++        pow_paren = []  # Pow with more than one base element and exp = -1
++
++        if self.order not in ('old', 'none'):
++            args = expr.as_ordered_factors()
++        else:
++            args = Mul.make_args(expr)
++
++        for item in args:
++            if item.is_commutative and item.is_Pow and item.exp.is_Rational and item.exp.is_negative:
++                if item.exp != -1:
++                    b.append(Pow(item.base, -item.exp, evaluate=False))
++                else:
++                    if len(item.args[0].args) != 1 and isinstance(item.base, Mul):
++                        pow_paren.append(item)
++                    b.append(Pow(item.base, -item.exp))
++            else:
++                a.append(item)
++
++        a = a or [S.One]
++
++        a_str = [self.parenthesize(x, prec) for x in a]
++        b_str = [self.parenthesize(x, prec) for x in b]
++
++        for item in pow_paren:
++            if item.base in b:
++                b_str[b.index(item.base)] = "(%s)" % b_str[b.index(item.base)]
++
++        if not b:
++            return sign + '*'.join(a_str)
++        elif len(b) == 1:
++            return sign + '*'.join(a_str) + "/" + b_str[0]
++        else:
++            return sign + '*'.join(a_str) + "/(%s)" % '*'.join(b_str)
++
+     def __init__(self, settings=None):
+         super().__init__(settings)
+ 

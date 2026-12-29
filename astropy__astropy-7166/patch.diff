@@ -1,0 +1,98 @@
+diff --git a/astropy/utils/misc.py b/astropy/utils/misc.py
+index de3fb01d1..c77c1a900 100644
+--- a/astropy/utils/misc.py
++++ b/astropy/utils/misc.py
+@@ -521,6 +521,70 @@ class InheritDocstrings(type):
+     """
+ 
+     def __init__(cls, name, bases, dct):
++        def needs_docstring(obj):
++            """Return `True` if *obj* is a supported member lacking a docstring."""
++
++            if inspect.isfunction(obj):
++                return obj.__doc__ is None
++
++            # Descriptors returned by common decorators
++            if isinstance(obj, (classmethod, staticmethod)):
++                return obj.__func__.__doc__ is None
++
++            # property.__doc__ is read-only, so properties require special
++            # handling (replacing the property on the class).
++            if isinstance(obj, property):
++                return obj.__doc__ is None
++
++            return False
++
++        def set_docstring(obj, doc):
++            """Set the docstring for supported members.
++
++            Returns
++            -------
++            new_obj : object or `None`
++                If the member must be replaced on the class (e.g. properties),
++                returns the replacement object.  Otherwise returns `None`.
++            """
++
++            if inspect.isfunction(obj):
++                obj.__doc__ = doc
++                return None
++
++            if isinstance(obj, (classmethod, staticmethod)):
++                obj.__func__.__doc__ = doc
++                return None
++
++            if isinstance(obj, property):
++                # Also update the getter docstring for completeness (but this
++                # does not automatically update property.__doc__).
++                if obj.fget is not None and obj.fget.__doc__ is None:
++                    obj.fget.__doc__ = doc
++
++                # Create a new property (or subclass) with the inherited
++                # docstring.
++                try:
++                    new_obj = type(obj)(obj.fget, obj.fset, obj.fdel, doc)
++                except TypeError:
++                    try:
++                        # Some property subclasses may not accept an explicit
++                        # docstring argument, but will default it from
++                        # fget.__doc__.
++                        new_obj = type(obj)(obj.fget, obj.fset, obj.fdel)
++                    except TypeError:
++                        # Avoid changing the descriptor type for property
++                        # subclasses that cannot be re-instantiated with the
++                        # inherited docstring.
++                        if type(obj) is property:
++                            new_obj = property(obj.fget, obj.fset, obj.fdel, doc)
++                        else:
++                            return None
++
++                return new_obj
++
++            return None
++
+         def is_public_member(key):
+             return (
+                 (key.startswith('__') and key.endswith('__')
+@@ -528,13 +592,16 @@ class InheritDocstrings(type):
+                 not key.startswith('_'))
+ 
+         for key, val in dct.items():
+-            if (inspect.isfunction(val) and
+-                is_public_member(key) and
+-                val.__doc__ is None):
++            if (is_public_member(key) and needs_docstring(val)):
+                 for base in cls.__mro__[1:]:
+-                    super_method = getattr(base, key, None)
+-                    if super_method is not None:
+-                        val.__doc__ = super_method.__doc__
++                    super_obj = getattr(base, key, None)
++                    super_doc = getattr(super_obj, '__doc__', None)
++                    if super_doc is not None:
++                        new_val = set_docstring(val, super_doc)
++                        if new_val is not None:
++                            setattr(cls, key, new_val)
++                            if hasattr(new_val, '__set_name__'):
++                                new_val.__set_name__(cls, key)
+                         break
+ 
+         super().__init__(name, bases, dct)

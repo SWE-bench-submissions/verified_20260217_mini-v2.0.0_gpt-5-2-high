@@ -1,0 +1,33 @@
+diff --git a/django/core/files/locks.py b/django/core/files/locks.py
+index c46b00b905..a0fba253d6 100644
+--- a/django/core/files/locks.py
++++ b/django/core/files/locks.py
+@@ -17,6 +17,7 @@ Example Usage::
+     ...     f.write('Django')
+ """
+ import os
++import errno
+ 
+ __all__ = ('LOCK_EX', 'LOCK_SH', 'LOCK_NB', 'lock', 'unlock')
+ 
+@@ -107,9 +108,16 @@ else:
+             return True
+     else:
+         def lock(f, flags):
+-            ret = fcntl.flock(_fd(f), flags)
+-            return ret == 0
++            try:
++                fcntl.flock(_fd(f), flags)
++            except OSError as e:
++                # In non-blocking mode, return False if the lock cannot be
++                # acquired due to contention.
++                if flags & LOCK_NB and e.errno in (errno.EACCES, errno.EAGAIN):
++                    return False
++                raise
++            return True
+ 
+         def unlock(f):
+-            ret = fcntl.flock(_fd(f), fcntl.LOCK_UN)
+-            return ret == 0
++            fcntl.flock(_fd(f), fcntl.LOCK_UN)
++            return True

@@ -1,0 +1,54 @@
+diff --git a/django/db/models/fields/related_descriptors.py b/django/db/models/fields/related_descriptors.py
+index d5aa968400..2d121183f2 100644
+--- a/django/db/models/fields/related_descriptors.py
++++ b/django/db/models/fields/related_descriptors.py
+@@ -79,6 +79,28 @@ class ForeignKeyDeferredAttribute(DeferredAttribute):
+         instance.__dict__[self.field.attname] = value
+ 
+ 
++def _merge_loaded_fields(source, target):
++    """Merge already loaded concrete field values from *source* into *target*.
++
++    This is used when prefetching relationships back to a parent instance that
++    may have been loaded with deferred fields (e.g. via QuerySet.only()).
++    """
++    if source is None or target is None or source is target:
++        return
++    try:
++        if source._meta.concrete_model is not target._meta.concrete_model:
++            return
++    except AttributeError:
++        return
++    # Only merge when both instances represent the same database row.
++    if source.pk is None or target.pk is None or source.pk != target.pk:
++        return
++    for field in target._meta.concrete_fields:
++        attname = field.attname
++        if attname not in target.__dict__ and attname in source.__dict__:
++            setattr(target, attname, source.__dict__[attname])
++
++
+ class ForwardManyToOneDescriptor:
+     """
+     Accessor to the related object on the forward side of a many-to-one or
+@@ -377,6 +399,11 @@ class ReverseOneToOneDescriptor:
+         # we must manage the reverse relation cache manually.
+         for rel_obj in queryset:
+             instance = instances_dict[rel_obj_attr(rel_obj)]
++            # If the related object was already cached (e.g. by prefetching
++            # back to the parent object), merge any loaded fields into the
++            # instance we are about to reuse as the cache target.
++            cached = self.related.field.get_cached_value(rel_obj, default=None)
++            _merge_loaded_fields(cached, instance)
+             self.related.field.set_cached_value(rel_obj, instance)
+         return queryset, rel_obj_attr, instance_attr, True, self.related.get_cache_name(), False
+ 
+@@ -647,6 +674,8 @@ def create_reverse_many_to_one_manager(superclass, rel):
+             # the reverse relation manually.
+             for rel_obj in queryset:
+                 instance = instances_dict[rel_obj_attr(rel_obj)]
++                cached = self.field.get_cached_value(rel_obj, default=None)
++                _merge_loaded_fields(cached, instance)
+                 setattr(rel_obj, self.field.name, instance)
+             cache_name = self.field.remote_field.get_cache_name()
+             return queryset, rel_obj_attr, instance_attr, False, cache_name, False

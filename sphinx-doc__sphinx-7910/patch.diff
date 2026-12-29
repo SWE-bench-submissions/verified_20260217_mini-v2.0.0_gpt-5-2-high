@@ -1,0 +1,48 @@
+diff --git a/sphinx/ext/napoleon/__init__.py b/sphinx/ext/napoleon/__init__.py
+index 10b1ff3a3..e21baf174 100644
+--- a/sphinx/ext/napoleon/__init__.py
++++ b/sphinx/ext/napoleon/__init__.py
+@@ -426,19 +426,36 @@ def _skip_member(app: Sphinx, what: str, name: str, obj: Any,
+     if name != '__weakref__' and has_doc and is_member:
+         cls_is_owner = False
+         if what == 'class' or what == 'exception':
+-            qualname = getattr(obj, '__qualname__', '')
++            import inspect
++
++            obj_ = inspect.unwrap(obj)
++            qualname = getattr(obj_, '__qualname__', '')
+             cls_path, _, _ = qualname.rpartition('.')
+             if cls_path:
+                 try:
+-                    if '.' in cls_path:
+-                        import importlib
+-                        import functools
++                    import functools
++                    import importlib
++                    import sys
++
++                    cls = None
++
++                    # Prefer resolving the owner class via the function's module.
++                    # This works even for decorated methods whose wrapper function
++                    # has different ``__globals__`` (e.g. decorators defined in a
++                    # different module).
++                    module_name = getattr(obj_, '__module__', None) or getattr(obj, '__module__', None)
++                    if module_name and '<locals>' not in cls_path:
++                        mod = sys.modules.get(module_name)
++                        if mod is None:
++                            mod = importlib.import_module(module_name)
+ 
+-                        mod = importlib.import_module(obj.__module__)
+                         mod_path = cls_path.split('.')
+                         cls = functools.reduce(getattr, mod_path, mod)
+-                    else:
+-                        cls = obj.__globals__[cls_path]
++
++                    # Fallback to globals (kept for backward compatibility and
++                    # for objects whose module cannot be imported).
++                    if cls is None:
++                        cls = getattr(obj_, '__globals__', {}).get(cls_path)
+                 except Exception:
+                     cls_is_owner = False
+                 else:

@@ -1,0 +1,103 @@
+diff --git a/django/contrib/admin/options.py b/django/contrib/admin/options.py
+index 880a2cc17b..75a059ef88 100644
+--- a/django/contrib/admin/options.py
++++ b/django/contrib/admin/options.py
+@@ -2111,45 +2111,79 @@ class InlineModelAdmin(BaseModelAdmin):
+             queryset = queryset.none()
+         return queryset
+ 
++    def _has_parent_model_permission(self, request, obj=None):
++        """Check permissions on the *parent* model for this inline.
++
++        For auto-created many-to-many "through" models, adding/changing/deleting
++        inline rows changes the relationship on the parent object. Therefore,
++        use the parent model's permissions (and custom ModelAdmin hooks) rather
++        than treating the through model as editable with mere view permission.
++
++        If ``obj`` is None, this inline is being displayed on the parent add
++        form so the parent add permission is required. Otherwise, the parent
++        change permission is required.
++        """
++        parent_admin = self.admin_site._registry.get(self.parent_model)
++        if obj is None:
++            if parent_admin is not None:
++                return parent_admin.has_add_permission(request)
++            opts = self.parent_model._meta
++            codename = get_permission_codename('add', opts)
++            return request.user.has_perm('%s.%s' % (opts.app_label, codename))
++        if parent_admin is not None:
++            return parent_admin.has_change_permission(request, obj)
++        opts = self.parent_model._meta
++        codename = get_permission_codename('change', opts)
++        return request.user.has_perm('%s.%s' % (opts.app_label, codename))
++
+     def has_add_permission(self, request, obj):
+         if self.opts.auto_created:
+-            # We're checking the rights to an auto-created intermediate model,
+-            # which doesn't have its own individual permissions. The user needs
+-            # to have the view permission for the related model in order to
+-            # be able to do anything with the intermediate model.
+-            return self.has_view_permission(request, obj)
++            # Auto-created intermediate models (ManyToManyField.through) don't
++            # have their own permissions. Allow editing the relationship only
++            # for users who may edit the parent object and may view the related
++            # target model.
++            return (
++                self._has_parent_model_permission(request, obj) and
++                self.has_view_permission(request, obj)
++            )
+         return super().has_add_permission(request)
+ 
+     def has_change_permission(self, request, obj=None):
+         if self.opts.auto_created:
+-            # We're checking the rights to an auto-created intermediate model,
+-            # which doesn't have its own individual permissions. The user needs
+-            # to have the view permission for the related model in order to
+-            # be able to do anything with the intermediate model.
+-            return self.has_view_permission(request, obj)
++            return (
++                self._has_parent_model_permission(request, obj) and
++                self.has_view_permission(request, obj)
++            )
+         return super().has_change_permission(request)
+ 
+     def has_delete_permission(self, request, obj=None):
+         if self.opts.auto_created:
+-            # We're checking the rights to an auto-created intermediate model,
+-            # which doesn't have its own individual permissions. The user needs
+-            # to have the view permission for the related model in order to
+-            # be able to do anything with the intermediate model.
+-            return self.has_view_permission(request, obj)
++            return (
++                self._has_parent_model_permission(request, obj) and
++                self.has_view_permission(request, obj)
++            )
+         return super().has_delete_permission(request, obj)
+ 
+     def has_view_permission(self, request, obj=None):
+         if self.opts.auto_created:
+             opts = self.opts
+             # The model was auto-created as intermediary for a many-to-many
+-            # Many-relationship; find the target model.
++            # relationship; find the target model.
++            target_opts = None
+             for field in opts.fields:
+                 if field.remote_field and field.remote_field.model != self.parent_model:
+-                    opts = field.remote_field.model._meta
++                    target_opts = field.remote_field.model._meta
+                     break
++            # Self-referential ManyToManyField: both FKs point to the parent.
++            if target_opts is None:
++                target_opts = self.parent_model._meta
+             return (
+-                request.user.has_perm('%s.%s' % (opts.app_label, get_permission_codename('view', opts))) or
+-                request.user.has_perm('%s.%s' % (opts.app_label, get_permission_codename('change', opts)))
++                request.user.has_perm(
++                    '%s.%s' % (target_opts.app_label, get_permission_codename('view', target_opts))
++                ) or
++                request.user.has_perm(
++                    '%s.%s' % (target_opts.app_label, get_permission_codename('change', target_opts))
++                )
+             )
+         return super().has_view_permission(request)
+ 

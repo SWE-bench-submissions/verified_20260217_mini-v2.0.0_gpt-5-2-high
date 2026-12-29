@@ -1,0 +1,84 @@
+diff --git a/sympy/assumptions/sathandlers.py b/sympy/assumptions/sathandlers.py
+index 61d62d04c..80346afc1 100644
+--- a/sympy/assumptions/sathandlers.py
++++ b/sympy/assumptions/sathandlers.py
+@@ -1,6 +1,10 @@
+ from __future__ import print_function, division
+ 
+-from collections import MutableMapping, defaultdict
++try:
++    from collections.abc import MutableMapping
++except ImportError:  # pragma: no cover
++    from collections import MutableMapping
++from collections import defaultdict
+ 
+ from sympy.core import (Add, Mul, Pow, Integer, Number, NumberSymbol,)
+ from sympy.core.numbers import ImaginaryUnit
+diff --git a/sympy/combinatorics/permutations.py b/sympy/combinatorics/permutations.py
+index 136ed5a47..f34788628 100644
+--- a/sympy/combinatorics/permutations.py
++++ b/sympy/combinatorics/permutations.py
+@@ -800,9 +800,12 @@ class Permutation(Basic):
+ 
+     def __new__(cls, *args, **kwargs):
+         """
+-        Constructor for the Permutation object from a list or a
+-        list of lists in which all elements of the permutation may
+-        appear only once.
++        Constructor for the Permutation object.
++
++        A permutation can be given in array form (a list of ints) or in
++        cycle form (a list of cycles). In array form, elements may appear
++        only once. In cycle form, cycles may overlap; they are composed in
++        left-to-right order to form the resulting permutation.
+ 
+         Examples
+         ========
+@@ -896,11 +899,12 @@ def __new__(cls, *args, **kwargs):
+ 
+         temp = flatten(args)
+         if has_dups(temp):
+-            if is_cycle:
+-                raise ValueError('there were repeated elements; to resolve '
+-                'cycles use Cycle%s.' % ''.join([str(tuple(c)) for c in args]))
+-            else:
++            if not is_cycle:
++                # array-form permutations cannot have repeated elements
+                 raise ValueError('there were repeated elements.')
++            # In cyclic form we allow non-disjoint cycles; cycles are applied
++            # left-to-right to compute the resulting permutation. Any repeated
++            # element *within* an individual cycle is still rejected by Cycle.
+         temp = set(temp)
+ 
+         if not is_cycle and \
+diff --git a/sympy/core/basic.py b/sympy/core/basic.py
+index b992b45c2..f097a8c76 100644
+--- a/sympy/core/basic.py
++++ b/sympy/core/basic.py
+@@ -1,6 +1,9 @@
+ """Base class for all the objects in SymPy"""
+ from __future__ import print_function, division
+-from collections import Mapping
++try:
++    from collections.abc import Mapping
++except ImportError:  # pragma: no cover
++    from collections import Mapping
+ 
+ from .assumptions import BasicMeta, ManagedProperties
+ from .cache import cacheit
+diff --git a/sympy/plotting/plot.py b/sympy/plotting/plot.py
+index 664602d6b..1c65b225f 100644
+--- a/sympy/plotting/plot.py
++++ b/sympy/plotting/plot.py
+@@ -25,7 +25,10 @@
+ from __future__ import print_function, division
+ 
+ import inspect
+-from collections import Callable
++try:
++    from collections.abc import Callable
++except ImportError:  # pragma: no cover
++    from collections import Callable
+ import warnings
+ import sys
+ 

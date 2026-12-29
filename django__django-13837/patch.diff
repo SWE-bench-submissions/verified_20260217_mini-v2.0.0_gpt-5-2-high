@@ -1,0 +1,57 @@
+diff --git a/django/utils/autoreload.py b/django/utils/autoreload.py
+index b8efb9f881..58d5a9f3b6 100644
+--- a/django/utils/autoreload.py
++++ b/django/utils/autoreload.py
+@@ -216,16 +216,34 @@ def get_child_arguments():
+     executable is reported to not have the .exe extension which can cause bugs
+     on reloading.
+     """
+-    import django.__main__
+-    django_main_path = Path(django.__main__.__file__)
++    main_module = sys.modules.get('__main__')
++    main_spec = getattr(main_module, '__spec__', None)
+     py_script = Path(sys.argv[0])
+ 
+     args = [sys.executable] + ['-W%s' % o for o in sys.warnoptions]
+-    if py_script == django_main_path:
+-        # The server was started with `python -m django runserver`.
+-        args += ['-m', 'django']
+-        args += sys.argv[1:]
+-    elif not py_script.exists():
++
++    # If the main module has a spec, Python was started with "-m" or with the
++    # name of a directory/zipfile.
++    # See https://docs.python.org/reference/import.html#main-spec
++    if main_spec is not None:
++        spec_name = getattr(main_spec, 'name', None)
++        if spec_name and spec_name != '__main__':
++            # The server was started with "python -m <module>".
++            #
++            # When <module> is a package, Python executes "<module>.__main__".
++            # Restart the child process with the original module name rather
++            # than the path to __main__.py so that package-relative imports
++            # work.
++            if spec_name.endswith('.__main__'):
++                module = main_spec.parent
++            else:
++                module = spec_name
++            if module:
++                args += ['-m', module]
++                args += sys.argv[1:]
++                return args
++
++    if not py_script.exists():
+         # sys.argv[0] may not exist for several reasons on Windows.
+         # It may exist with a .exe extension or have a -script.py suffix.
+         exe_entrypoint = py_script.with_suffix('.exe')
+@@ -241,8 +259,8 @@ def get_child_arguments():
+             # args parameter accepts path-like on Windows from Python 3.8.
+             return [*args, str(script_entrypoint), *sys.argv[1:]]
+         raise RuntimeError('Script %s does not exist.' % py_script)
+-    else:
+-        args += sys.argv
++
++    args += sys.argv
+     return args
+ 
+ 

@@ -1,0 +1,42 @@
+diff --git a/lib/matplotlib/text.py b/lib/matplotlib/text.py
+index d4922fc517..ec84fc81dc 100644
+--- a/lib/matplotlib/text.py
++++ b/lib/matplotlib/text.py
+@@ -1451,6 +1451,37 @@ class OffsetFrom:
+ 
+ 
+ class _AnnotationBase:
++    """Shared implementation between `.Annotation` and `.AnnotationBbox`.
++
++    Notes
++    -----
++    The *xy* argument is conceptually a simple pair of scalars, but users
++    may pass mutable containers such as NumPy arrays.  Store a (shallow)
++    copy so in-place mutation of the input does not unexpectedly move the
++    annotation.
++    """
++
++    @property
++    def xy(self):
++        """The annotated point *(x, y)*.
++
++        Setting *xy* accepts any iterable of length 2.  The value is stored as
++        a tuple to decouple it from later in-place mutations of the input.
++        """
++        return self._xy
++
++    @xy.setter
++    def xy(self, xy):
++        try:
++            x, y = xy
++        except Exception as err:
++            raise TypeError("xy must be an iterable of length 2") from err
++        self._xy = (x, y)
++        # Mark the artist as stale if applicable (AnnotationBbox is an
++        # Artist; Annotation becomes one after Text.__init__).
++        if hasattr(self, 'stale'):
++            self.stale = True
++
+     def __init__(self,
+                  xy,
+                  xycoords='data',

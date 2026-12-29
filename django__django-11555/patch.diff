@@ -1,0 +1,82 @@
+diff --git a/django/db/models/sql/compiler.py b/django/db/models/sql/compiler.py
+index eaccc96d7d..bc9745ef54 100644
+--- a/django/db/models/sql/compiler.py
++++ b/django/db/models/sql/compiler.py
+@@ -5,7 +5,7 @@ from itertools import chain
+ 
+ from django.core.exceptions import EmptyResultSet, FieldError
+ from django.db.models.constants import LOOKUP_SEP
+-from django.db.models.expressions import OrderBy, Random, RawSQL, Ref, Value
++from django.db.models.expressions import F, OrderBy, OuterRef, Random, RawSQL, Ref, ResolvedOuterRef, Value
+ from django.db.models.functions import Cast
+ from django.db.models.query_utils import QueryWrapper, select_related_descend
+ from django.db.models.sql.constants import (
+@@ -722,12 +722,66 @@ class SQLCompiler:
+ 
+             results = []
+             for item in opts.ordering:
+-                results.extend(self.find_ordering_name(item, opts, alias,
+-                                                       order, already_seen))
++                if hasattr(item, 'resolve_expression'):
++                    results.append((
++                        self._order_by_expr_from_ordering(item, name, order),
++                        False,
++                    ))
++                else:
++                    results.extend(self.find_ordering_name(
++                        item, opts, alias, order, already_seen,
++                    ))
+             return results
+         targets, alias, _ = self.query.trim_joins(targets, joins, path)
+         return [(OrderBy(transform_function(t, alias), descending=descending), False) for t in targets]
+ 
++    def _order_by_expr_from_ordering(self, expr, prefix_references, default_order):
++        """Construct an OrderBy expression for default ordering on relations.
++
++        When ordering by a relation field and the related model has a default
++        ordering, that ordering needs to be applied relative to the relation
++        path (e.g. ordering by "author" uses "author__<related ordering>").
++
++        This helper prefixes F() references found inside the expression and
++        flips the ordering direction when required.
++        """
++        if isinstance(expr, Value):
++            # output_field must be resolved for constants.
++            expr = Cast(expr, expr.output_field)
++        if not isinstance(expr, OrderBy):
++            expr = expr.asc()
++        else:
++            expr = expr.copy()
++
++        expr = self._prefix_ordering_references(expr, prefix_references)
++
++        if default_order == 'DESC':
++            expr = expr.copy()
++            expr.reverse_ordering()
++        return expr
++
++    def _prefix_ordering_references(self, expr, prefix):
++        """Prefix F() references in an ordering expression with a relation path."""
++        if prefix is None:
++            return expr
++        if isinstance(expr, (OuterRef, ResolvedOuterRef)):
++            # OuterRef is resolved against outer queries and shouldn't be
++            # rewritten relative to a relation path.
++            return expr
++        if isinstance(expr, F):
++            return F('%s%s%s' % (prefix, LOOKUP_SEP, expr.name))
++        if not hasattr(expr, 'get_source_expressions'):
++            return expr
++        source_expressions = expr.get_source_expressions()
++        if not source_expressions:
++            return expr
++        clone = expr.copy()
++        clone.set_source_expressions([
++            self._prefix_ordering_references(e, prefix) if e is not None else None
++            for e in source_expressions
++        ])
++        return clone
++
+     def _setup_joins(self, pieces, opts, alias):
+         """
+         Helper method for get_order_by() and get_distinct().

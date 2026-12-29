@@ -1,0 +1,27 @@
+diff --git a/sklearn/ensemble/_iforest.py b/sklearn/ensemble/_iforest.py
+index 4d6c1c3f0..b3dcea70a 100644
+--- a/sklearn/ensemble/_iforest.py
++++ b/sklearn/ensemble/_iforest.py
+@@ -345,7 +345,21 @@ class IsolationForest(OutlierMixin, BaseBagging):
+             return self
+ 
+         # else, define offset_ wrt contamination parameter
+-        self.offset_ = np.percentile(self.score_samples(X), 100.0 * self.contamination)
++        #
++        # We avoid calling `score_samples(X)` here because `X` has already been
++        # validated by `fit` and might be a NumPy array even when the original
++        # input was a pandas DataFrame. Calling `score_samples` would trigger an
++        # unnecessary feature-name check and can raise the warning:
++        #
++        #     X does not have valid feature names, but IsolationForest was fitted
++        #     with feature names
++        #
++        # when `contamination != 'auto'`.
++        X_score = X.tocsr() if issparse(X) else X
++        self.offset_ = np.percentile(
++            -self._compute_chunked_score_samples(X_score),
++            100.0 * self.contamination,
++        )
+ 
+         return self
+ 

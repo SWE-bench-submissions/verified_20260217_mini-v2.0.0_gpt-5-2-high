@@ -1,0 +1,31 @@
+diff --git a/django/urls/resolvers.py b/django/urls/resolvers.py
+index 9b00e24509..ca1930b8b1 100644
+--- a/django/urls/resolvers.py
++++ b/django/urls/resolvers.py
+@@ -31,6 +31,26 @@ from .utils import get_callable
+ 
+ class ResolverMatch:
+     def __init__(self, func, args, kwargs, url_name=None, app_names=None, namespaces=None, route=None, tried=None):
++        if isinstance(func, functools.partial):
++            # functools.partial() doesn't have a useful __name__ and doesn't
++            # expose the underlying function in ResolverMatch.__repr__().
++            # Unwrap partials and merge their arguments into the match so that
++            # the resolver match is both callable and readable.
++            partials = []
++            while isinstance(func, functools.partial):
++                partials.append(func)
++                func = func.func
++            partial_args = []
++            partial_kwargs = {}
++            # Apply partials from the innermost to the outermost so that outer
++            # keyword arguments override inner ones, matching partial() behavior.
++            for partial in reversed(partials):
++                partial_args.extend(partial.args)
++                if partial.keywords:
++                    partial_kwargs.update(partial.keywords)
++            args = tuple(partial_args) + tuple(args)
++            kwargs = {**partial_kwargs, **kwargs}
++
+         self.func = func
+         self.args = args
+         self.kwargs = kwargs

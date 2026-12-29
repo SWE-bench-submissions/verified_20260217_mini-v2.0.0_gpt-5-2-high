@@ -1,0 +1,21 @@
+diff --git a/django/contrib/auth/forms.py b/django/contrib/auth/forms.py
+index b3cfc6723c..48f39c4d82 100644
+--- a/django/contrib/auth/forms.py
++++ b/django/contrib/auth/forms.py
+@@ -163,7 +163,15 @@ class UserChangeForm(forms.ModelForm):
+         super().__init__(*args, **kwargs)
+         password = self.fields.get("password")
+         if password:
+-            password.help_text = password.help_text.format("../password/")
++            # Use the primary key in the URL. This makes the link work even
++            # when the user change form is accessed via a non-pk to_field
++            # (e.g. /<uuid>/change/?_to_field=uuid).
++            pk = self.instance.pk
++            if pk is None:
++                password_change_url = "../password/"
++            else:
++                password_change_url = f"../../{pk}/password/"
++            password.help_text = password.help_text.format(password_change_url)
+         user_permissions = self.fields.get("user_permissions")
+         if user_permissions:
+             user_permissions.queryset = user_permissions.queryset.select_related(

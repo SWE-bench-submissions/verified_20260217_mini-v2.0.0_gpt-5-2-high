@@ -1,0 +1,22 @@
+diff --git a/django/db/models/fields/files.py b/django/db/models/fields/files.py
+index 7a99b12691..d5351cb658 100644
+--- a/django/db/models/fields/files.py
++++ b/django/db/models/fields/files.py
+@@ -295,8 +295,15 @@ class FileField(Field):
+         if kwargs.get("max_length") == 100:
+             del kwargs["max_length"]
+         kwargs["upload_to"] = self.upload_to
+-        if self.storage is not default_storage:
+-            kwargs["storage"] = getattr(self, "_storage_callable", self.storage)
++
++        # If a callable was provided for storage, deconstruct using the callable
++        # itself rather than the evaluated storage. Otherwise migrations can
++        # become non-deterministic when the callable returns default_storage.
++        storage_callable = getattr(self, "_storage_callable", None)
++        if storage_callable is not None:
++            kwargs["storage"] = storage_callable
++        elif self.storage is not default_storage:
++            kwargs["storage"] = self.storage
+         return name, path, args, kwargs
+ 
+     def get_internal_type(self):

@@ -1,0 +1,57 @@
+diff --git a/lib/matplotlib/dates.py b/lib/matplotlib/dates.py
+index 4d8ddf3ee5..cfffbb75c9 100644
+--- a/lib/matplotlib/dates.py
++++ b/lib/matplotlib/dates.py
+@@ -797,8 +797,26 @@ class ConciseDateFormatter(ticker.Formatter):
+         # 3: hours, 4: minutes, 5: seconds, 6: microseconds
+         for level in range(5, -1, -1):
+             if len(np.unique(tickdate[:, level])) > 1:
+-                if level < 2:
++                # Historically, the month-level formatting relied on a tick at
++                # the beginning of the year (January) to show the year via
++                # ``zero_formats``.  If January is not present on the axis,
++                # this leads to plots with no year shown anywhere.  In that
++                # case, keep the offset (which, by default, shows the year).
++                if level == 0:
+                     show_offset = False
++                elif level == 1:
++                    # If all ticks are within the same year, only suppress the
++                    # offset if a January tick is present (as that tick will
++                    # show the year through ``zero_formats``).  If multiple
++                    # years are present, a single offset cannot fully describe
++                    # all ticks, so disable the offset and label year changes
++                    # directly in the tick labels below.
++                    years = tickdate[:, 0]
++                    months = tickdate[:, 1]
++                    if len(np.unique(years)) == 1 and 1 in months:
++                        show_offset = False
++                    elif len(np.unique(years)) > 1:
++                        show_offset = False
+                 break
+             elif level == 0:
+                 # all tickdate are the same, so only micros might be different
+@@ -809,7 +827,24 @@ class ConciseDateFormatter(ticker.Formatter):
+         # now loop through and decide the actual ticklabels
+         zerovals = [0, 1, 1, 0, 0, 0, 0]
+         labels = [''] * len(tickdate)
++        # Cache the number of years spanned; used below for special handling of
++        # month-level ticks.
++        nyears = len(np.unique(tickdate[:, 0]))
+         for nn in range(len(tickdate)):
++            # Special handling for month-level ticks that span multiple years.
++            # In that case, a single offset string cannot correctly specify the
++            # year for all ticks, and the default ``zero_formats`` only shows
++            # the year for January ticks (which may not be present).  Add the
++            # year to the first tick of each year.
++            if level == 1 and nyears > 1:
++                is_new_year = (nn == 0 or tickdate[nn][0] != tickdate[nn-1][0])
++                if is_new_year and tickdate[nn][1] != 1:
++                    # Include both year and month to avoid losing the month
++                    # information at the first tick of a year.
++                    fmt = offsetfmts[2] or '%Y-%b'
++                    labels[nn] = tickdatetime[nn].strftime(fmt)
++                    continue
++
+             if level < 5:
+                 if tickdate[nn][level] == zerovals[level]:
+                     fmt = zerofmts[level]

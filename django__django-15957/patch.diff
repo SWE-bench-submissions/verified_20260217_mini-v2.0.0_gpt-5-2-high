@@ -1,0 +1,191 @@
+diff --git a/django/db/models/fields/related_descriptors.py b/django/db/models/fields/related_descriptors.py
+index b192df4fbf..91123c2261 100644
+--- a/django/db/models/fields/related_descriptors.py
++++ b/django/db/models/fields/related_descriptors.py
+@@ -65,13 +65,76 @@ and two directions (forward and reverse) for a total of six combinations.
+ 
+ from django.core.exceptions import FieldError
+ from django.db import connections, router, transaction
+-from django.db.models import Q, signals
++from django.db.models import F, Q, signals
++from django.db.models.expressions import RawSQL, Window
++from django.db.models.functions import RowNumber
+ from django.db.models.query import QuerySet
+ from django.db.models.query_utils import DeferredAttribute
+ from django.db.models.utils import resolve_callables
+ from django.utils.functional import cached_property
+ 
+ 
++def _filter_prefetch_queryset(queryset, predicate):
++    """Apply a relation predicate to a queryset.
++
++    Prefetch querysets may be sliced (e.g. [:3]) but a queryset can't be
++    filtered after slicing. When needed, temporarily remove limits so filtering
++    can be applied and return the sliced queryset.
++    """
++    low_mark = high_mark = None
++    if queryset.query.is_sliced:
++        low_mark, high_mark = queryset.query.low_mark, queryset.query.high_mark
++        queryset = queryset._chain()
++        queryset.query.clear_limits()
++    queryset = predicate(queryset)
++    if low_mark is not None or high_mark is not None:
++        queryset.query.set_limits(low_mark, high_mark)
++    return queryset
++
++
++def _prefetch_limit_window(queryset, *, low_mark, high_mark, partition_by):
++    """Apply per-instance slicing to prefetch querysets using window functions."""
++    if low_mark == 0 and high_mark is None:
++        return queryset
++    if high_mark is not None and high_mark <= low_mark:
++        return queryset.none()
++
++    # Use the QuerySet's ordering for row number computation, falling back to
++    # a deterministic ordering when it's not set.
++    order_by = queryset.query.order_by or queryset.query.extra_order_by
++    if not order_by and queryset.query.default_ordering:
++        order_by = queryset.model._meta.ordering
++    if not order_by or '?' in order_by:
++        order_by = (queryset.model._meta.pk.attname,)
++
++    alias = '_prefetch_related_row_number'
++    # Avoid collisions with user-defined annotations/extra selects.
++    counter = 0
++    while (
++        alias in queryset.query.annotations
++        or alias in queryset.query.extra
++        or alias in queryset.query.extra_select
++    ):
++        counter += 1
++        alias = f'_prefetch_related_row_number_{counter}'
++
++    queryset = queryset.alias(
++        **{
++            alias: Window(
++                expression=RowNumber(),
++                partition_by=partition_by,
++                order_by=order_by,
++            )
++        }
++    )
++    predicates = {}
++    if low_mark:
++        predicates[f'{alias}__gt'] = low_mark
++    if high_mark is not None:
++        predicates[f'{alias}__lte'] = high_mark
++    return queryset.filter(**predicates)
++
++
+ class ForeignKeyDeferredAttribute(DeferredAttribute):
+     def __set__(self, instance, value):
+         if instance.__dict__.get(self.field.attname) != value and self.field.is_cached(
+@@ -145,7 +208,7 @@ class ForwardManyToOneDescriptor:
+             }
+         else:
+             query = {"%s__in" % self.field.related_query_name(): instances}
+-        queryset = queryset.filter(**query)
++        queryset = _filter_prefetch_queryset(queryset, lambda qs: qs.filter(**query))
+ 
+         # Since we're going to assign directly in the cache,
+         # we must manage the reverse relation cache manually.
+@@ -404,7 +467,7 @@ class ReverseOneToOneDescriptor:
+         instance_attr = self.related.field.get_foreign_related_value
+         instances_dict = {instance_attr(inst): inst for inst in instances}
+         query = {"%s__in" % self.related.field.name: instances}
+-        queryset = queryset.filter(**query)
++        queryset = _filter_prefetch_queryset(queryset, lambda qs: qs.filter(**query))
+ 
+         # Since we're going to assign directly in the cache,
+         # we must manage the reverse relation cache manually.
+@@ -662,8 +725,15 @@ def create_reverse_many_to_one_manager(superclass, rel):
+             queryset._add_hints(instance=self.instance)
+             if self._db:
+                 queryset = queryset.using(self._db)
++            low_mark = high_mark = None
++            if queryset.query.is_sliced:
++                low_mark, high_mark = queryset.query.low_mark, queryset.query.high_mark
++                queryset = queryset._chain()
++                queryset.query.clear_limits()
+             queryset._defer_next_filter = True
+             queryset = queryset.filter(**self.core_filters)
++            if low_mark is not None or high_mark is not None:
++                queryset.query.set_limits(low_mark, high_mark)
+             for field in self.field.foreign_related_fields:
+                 val = getattr(self.instance, field.attname)
+                 if val is None or (val == "" and empty_strings_as_null):
+@@ -715,11 +785,25 @@ def create_reverse_many_to_one_manager(superclass, rel):
+             queryset._add_hints(instance=instances[0])
+             queryset = queryset.using(queryset._db or self._db)
+ 
++            low_mark = high_mark = None
++            if queryset.query.is_sliced:
++                low_mark, high_mark = queryset.query.low_mark, queryset.query.high_mark
++                queryset = queryset._chain()
++                queryset.query.clear_limits()
++
+             rel_obj_attr = self.field.get_local_related_value
+             instance_attr = self.field.get_foreign_related_value
+             instances_dict = {instance_attr(inst): inst for inst in instances}
+             query = {"%s__in" % self.field.name: instances}
+             queryset = queryset.filter(**query)
++            if low_mark is not None or high_mark is not None:
++                partition_by = [F(f.attname) for f in self.field.local_related_fields]
++                queryset = _prefetch_limit_window(
++                    queryset,
++                    low_mark=low_mark,
++                    high_mark=high_mark,
++                    partition_by=partition_by,
++                )
+ 
+             # Since we just bypassed this class' get_queryset(), we must manage
+             # the reverse relation manually.
+@@ -1028,8 +1112,16 @@ def create_forward_many_to_many_manager(superclass, rel, reverse):
+             queryset._add_hints(instance=self.instance)
+             if self._db:
+                 queryset = queryset.using(self._db)
++            low_mark = high_mark = None
++            if queryset.query.is_sliced:
++                low_mark, high_mark = queryset.query.low_mark, queryset.query.high_mark
++                queryset = queryset._chain()
++                queryset.query.clear_limits()
+             queryset._defer_next_filter = True
+-            return queryset._next_is_sticky().filter(**self.core_filters)
++            queryset = queryset._next_is_sticky().filter(**self.core_filters)
++            if low_mark is not None or high_mark is not None:
++                queryset.query.set_limits(low_mark, high_mark)
++            return queryset
+ 
+         def _remove_prefetched_objects(self):
+             try:
+@@ -1051,6 +1143,12 @@ def create_forward_many_to_many_manager(superclass, rel, reverse):
+             queryset._add_hints(instance=instances[0])
+             queryset = queryset.using(queryset._db or self._db)
+ 
++            low_mark = high_mark = None
++            if queryset.query.is_sliced:
++                low_mark, high_mark = queryset.query.low_mark, queryset.query.high_mark
++                queryset = queryset._chain()
++                queryset.query.clear_limits()
++
+             query = {"%s__in" % self.query_field_name: instances}
+             queryset = queryset._next_is_sticky().filter(**query)
+ 
+@@ -1073,6 +1171,17 @@ def create_forward_many_to_many_manager(superclass, rel, reverse):
+                     for f in fk.local_related_fields
+                 }
+             )
++            if low_mark is not None or high_mark is not None:
++                partition_by = [
++                    RawSQL("%s.%s" % (qn(join_table), qn(f.column)), ())
++                    for f in fk.local_related_fields
++                ]
++                queryset = _prefetch_limit_window(
++                    queryset,
++                    low_mark=low_mark,
++                    high_mark=high_mark,
++                    partition_by=partition_by,
++                )
+             return (
+                 queryset,
+                 lambda result: tuple(
